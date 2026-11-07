@@ -61,10 +61,6 @@ export const gaGenerateLead = (items: GaItem[], value: number, transactionId: st
   }
 };
 
-/** Compra confirmada por Pagopar (pago online real). */
-export const gaPurchase = (items: GaItem[], value: number, transactionId: string) =>
-  ga('purchase', { currency: 'PYG', value, items, transaction_id: transactionId });
-
 /** Google retail IDs match the feed's item_group_id (= perfume code). */
 export const gaRemarketing = (
   pagetype: 'home' | 'category' | 'product' | 'cart' | 'purchase',

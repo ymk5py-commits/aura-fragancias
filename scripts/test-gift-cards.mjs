@@ -17,20 +17,6 @@ const format = load('../src/lib/labels/formato.ts');
 const labels = load('../src/lib/labels/aura.ts', { './logo-aura': logo, './formato': format });
 const validation = load('../src/lib/validation.ts');
 const voucher = load('../src/lib/giftCardVoucher.ts', { './labels/logo-aura': logo, './validation': validation });
-let gatewayCalls = [];
-class PagoparError extends Error {}
-const route = load('../src/app/api/pagopar/iniciar/route.ts', {
-  'next/server': { NextResponse: { json: (body, options = {}) => ({ status: options.status || 200, body }) } },
-  '../../../../lib/server/pagopar': { PagoparError, documentNumber: value => value.replace(/\D/g, ''), hubCall: async data => { gatewayCalls.push(data); return { hash: 'test-only', url: 'https://example.invalid', numeroPedido: 'test-only' }; } },
-  '../../../../lib/server/pricing': { currentPricing: async () => ({ bySize: { '10 ML': 30000, '30 ML': 70000, '50 ML': 120000 }, welcomePercent: 10 }) },
-  '../../../../lib/site': { SITE: 'https://aurafragancias.store' },
-  '../../../../lib/validation': { MAX_SHIPPING_COST: 500000 },
-  '../../../../lib/giftCards': gift,
-});
-const item = { code: 'GIFT-CARD', name: 'Gift Card Äura', size: 'Digital', price: 150000, quantity: 1 };
-const buyer = { orderId: 'AURA-TESTGIFT', name: 'Cliente Prueba', email: 'prueba@example.com', phone: '0981123456', document: '1234567' };
-const request = body => ({ json: async () => ({ ...buyer, ...body }) });
-
 test('minimum, integer amounts and 60-day expiry include the exact boundary', () => {
   assert.ok(gift.validateGiftCardAmount(99999)); assert.ok(gift.validateGiftCardAmount(100000.1));
   assert.equal(gift.validateGiftCardAmount(100000), null);
@@ -40,27 +26,6 @@ test('minimum, integer amounts and 60-day expiry include the exact boundary', ()
   assert.equal(card.expiresAt, activatedAt + 60 * 86400000);
   assert.equal(gift.validateGiftCardUse(card, 100000, card.expiresAt - 1), null);
   assert.ok(gift.validateGiftCardUse(card, 1, card.expiresAt));
-});
-test('payment server accepts a custom amount and never discounts gift credit', async () => {
-  gatewayCalls = [];
-  const result = await route.POST(request({ items: [item], discountPercent: 10 }));
-  assert.equal(result.status, 200); assert.equal(result.body.total, 150000);
-  assert.equal(gatewayCalls.length, 1); assert.equal(gatewayCalls[0].monto, 150000);
-});
-test('mixed basket discounts only perfumes and gateway lines sum to the exact charge', async () => {
-  gatewayCalls = [];
-  const result = await route.POST(request({ items: [{ code: 'A01', size: '30 ML', name: 'Perfume', price: 70000, quantity: 1 }, item], discountPercent: 10, shippingCost: 20000 }));
-  assert.equal(result.status, 200); assert.equal(result.body.total, 233000);
-  const lines = gatewayCalls[0].items;
-  assert.equal(lines.find(i => i.idProducto === 'GIFT-CARD').precioTotal, 150000);
-  assert.equal(lines.reduce((sum, i) => sum + i.precioTotal, 0), result.body.total);
-});
-test('invalid amounts, quantities and digital delivery fail before creating a payment', async () => {
-  for (const body of [{ items: [{ ...item, price: 99999 }] }, { items: [{ ...item, price: 100000.5 }] }, { items: [{ ...item, price: 50000001 }] }, { items: [{ ...item, quantity: 1.5 }] }, { items: [{ ...item, quantity: 50 }, item] }, { items: [{ ...item, size: '30 ML' }] }, { items: [item], shippingCost: 20000 }]) {
-    gatewayCalls = [];
-    const result = await route.POST(request(body));
-    assert.notEqual(result.status, 200); assert.equal(gatewayCalls.length, 0);
-  }
 });
 test('the three print designs use the exact current official logo at 40 × 40 mm', () => {
   const original = readFileSync(new URL('../public/brand/aura-wordmark-black.svg', import.meta.url), 'utf8');

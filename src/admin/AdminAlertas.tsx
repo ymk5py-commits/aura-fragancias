@@ -50,7 +50,7 @@ const AdminAlertas: React.FC<{ incidents: Incident[]; loading: boolean }> = ({ i
           <p className="text-[12px] text-zinc-500">
             {unseen.length
               ? `${unseen.length} ${unseen.length === 1 ? 'cliente no pudo' : 'clientes no pudieron'} terminar la compra y nadie lo revisó todavía.`
-              : 'Acá aparece cada compra que no se pudo completar por un error de la tienda o de Pagopar.'}
+              : 'Acá aparece cada compra que no se pudo completar por un error de la tienda.'}
           </p>
         </div>
         <div className="flex gap-2">

@@ -70,8 +70,7 @@ export function expenseFromRow(row: Row): Expense {
 /** Columnas de pedidos que la app puede escribir (todo lo demás lo decide el servidor o la base). */
 export const ORDER_WRITABLE = [
   'orderId', 'status', 'name', 'phone', 'cityAndNeighborhood', 'address', 'subtotal', 'discountPercent', 'discountAmount',
-  'total', 'shippingCost', 'freeShipping', 'items', 'receiptUrl', 'paymentMethod', 'email', 'document', 'invoice',
-  'pagoparHash', 'pagoparNumeroPedido', 'pagoparStatus', 'pagoparAttempts', 'pagoparPayment', 'paidAt',
+  'total', 'shippingCost', 'freeShipping', 'items', 'receiptUrl', 'paymentMethod', 'invoice', 'paidAt',
 ];
 
 export function orderToRow(order: Partial<Order>): Row {

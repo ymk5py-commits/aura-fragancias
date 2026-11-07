@@ -106,32 +106,17 @@ export interface Order {
   // Pago
   receiptUrl?: string;   // comprobante de transferencia subido por el cliente
   paymentMethod: string;
-  // Datos extra que pide Pagopar para pagar con tarjeta
-  email?: string;
-  document?: string;
   // Factura con RUC (opcional)
   invoice?: { ruc: string; razonSocial: string };
-  // Pagopar (los escribe el servidor: /api/pagopar/*)
-  pagoparHash?: string;
-  pagoparNumeroPedido?: string;
-  pagoparStatus?: 'pendiente' | 'pagado' | 'reversado';
-  pagoparAttempts?: number;
-  pagoparPayment?: {
-    formaPago?: string;
-    formaPagoId?: string;
-    numeroComprobante?: string;
-    fechaPago?: string;
-    monto?: string;
-  };
   paidAt?: number;
 }
 /* ---------- alertas (compras que no se pudieron completar) ---------- */
 
 export type IncidentSource =
   | 'pedido-no-guardado' // el pedido no se pudo guardar
-  | 'pago-tarjeta' // no se consiguió el link de pago (hub / Pagopar)
+  | 'pago-tarjeta' // (histórico) no se consiguió el link de pago con tarjeta
   | 'comprobante' // el comprobante de transferencia no se pudo subir
-  | 'verificacion-pago'; // la página /pago no pudo consultar el estado
+  | 'verificacion-pago'; // (histórico) no se pudo consultar el estado de un pago
 
 /** Una falla que le impidió comprar a un cliente. Se ve en /admin → Alertas. */
 export interface Incident {

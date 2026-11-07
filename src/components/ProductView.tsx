@@ -149,7 +149,7 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
               </div>
               <div className="grid gap-2 border-b border-aura-ink/15 pb-6 text-xs leading-relaxed text-aura-ink/70">
                 <p><strong>Envíos a todo Paraguay.</strong> Gratis desde Gs. 300.000; para otros importes, el costo depende del destino. <Link href="/envios-y-devoluciones" className="text-aura-cognac underline">Ver entregas</Link></p>
-                <p><strong>Pagá con tarjeta o transferencia.</strong> También podés coordinar tu compra por WhatsApp.</p>
+                <p><strong>Pagá por transferencia o QR.</strong> También podés coordinar tu compra por WhatsApp.</p>
               </div>
               <dl className="grid grid-cols-2 gap-4 bg-aura-sand p-4 text-sm">
                 <div><dt className="mb-2 text-[10px] font-bold uppercase tracking-wider text-aura-cognac">Perfil del aroma</dt><dd>{perfume.family}</dd></div>

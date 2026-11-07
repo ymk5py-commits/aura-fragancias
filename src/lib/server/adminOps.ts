@@ -62,8 +62,6 @@ function expenseToRow(e: Expense): Row {
 /** Solo estos datos de cobro puede cambiar el panel al confirmar un pedido. */
 function paymentColumns(fields: Partial<Order> = {}): Row {
   const out: Row = {};
-  if (fields.pagoparStatus !== undefined) out.pagoparStatus = fields.pagoparStatus;
-  if (fields.pagoparPayment !== undefined) out.pagoparPayment = fields.pagoparPayment;
   if (fields.paidAt !== undefined) out.paidAt = fields.paidAt;
   if (fields.receiptUrl !== undefined) out.receiptUrl = fields.receiptUrl;
   return snakeifyObject(out);

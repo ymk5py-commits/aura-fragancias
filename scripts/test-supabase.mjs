@@ -295,16 +295,14 @@ test('pedidos: reabrir y confirmar recupera la misma venta con sus costos histó
   assert.deepEqual(after.items, before.items);
   assert.deepEqual(after.created_at, before.created_at);
 });
-test('pedidos: el importador no registra pendientes y el pago con tarjeta guarda los datos de cobro', async () => {
+test('pedidos: el importador no registra pendientes y confirmar guarda solo los datos de cobro permitidos', async () => {
   await insert(db, 'orders', { id: 'pending1', ...pedido, order_id: 'AURA-PEND01' });
   await assert.rejects(run('confirmOrderAndRecordSale', { orderId: 'pending1', requireConfirmed: true }), /confirmado/);
-  await insert(db, 'orders', { id: 'card1', ...pedido, order_id: 'AURA-CARD01', pagopar_hash: 'hash-1234' });
-  await run('confirmOrderAndRecordSale', { orderId: 'card1', paymentFields: { status: 'confirmado', pagoparStatus: 'pagado', paidAt: 1700000000000, pagoparPayment: { formaPago: 'Tarjeta', monto: '250000' }, name: 'NO DEBE CAMBIAR' } });
+  await insert(db, 'orders', { id: 'card1', ...pedido, order_id: 'AURA-CARD01' });
+  await run('confirmOrderAndRecordSale', { orderId: 'card1', paymentFields: { status: 'confirmado', paidAt: 1700000000000, name: 'NO DEBE CAMBIAR' } });
   const order = await one("select * from public.orders where id = 'card1'");
   assert.equal(order.status, 'confirmado');
-  assert.equal(order.pagopar_status, 'pagado');
   assert.equal(order.paid_at, 1700000000000);
-  assert.deepEqual(order.pagopar_payment, { formaPago: 'Tarjeta', monto: '250000' });
   assert.equal(order.name, pedido.name);
   await assert.rejects(run('confirmOrderAndRecordSale', { orderId: 'card1', paymentFields: { status: 'cancelado' } }), /Estado inválido/);
   await assert.rejects(run('confirmOrderAndRecordSale', { orderId: 'no-existe' }), /ya no existe/);

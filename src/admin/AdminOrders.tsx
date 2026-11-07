@@ -2,12 +2,11 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Loader2, FileText, ExternalLink, CheckCircle2, XCircle, PackageOpen, Search, Phone, MapPin, RefreshCw, CreditCard,
+  Loader2, FileText, ExternalLink, CheckCircle2, XCircle, PackageOpen, Search, Phone, MapPin, RefreshCw,
 } from 'lucide-react';
 import { Order, OrderStatus } from '../types';
 import { isGiftCard } from '../lib/giftCards';
 import { subscribeOrders, setOrderStatus } from '../lib/ordersService';
-import { fetchPaymentStatus, isCardPayment } from '../lib/payments';
 import { confirmOrderAndRecordSale, cancelOrderAndSale } from '../lib/salesService';
 
 const STATUS_STYLE: Record<OrderStatus, string> = {
@@ -37,57 +36,6 @@ const AdminOrders: React.FC = () => {
   }, []);
 
   const notify = (m: string) => { setToast(m); setTimeout(() => setToast(''), 4000); };
-
-  /**
-   * Pedidos con tarjeta: Pagopar es la fuente de verdad. Consultamos el
-   * estado real y, si está pagado, dejamos el pedido confirmado con los
-   * datos del cobro (forma de pago, comprobante).
-   */
-  const verifyCard = async (o: Order, silent = false): Promise<boolean> => {
-    if (!o.id || !o.pagoparHash) return false;
-    setBusy(o.id);
-    try {
-      const st = await fetchPaymentStatus(o.pagoparHash);
-      if (st.pagado) {
-        if (st.orderId !== o.orderId || Number(st.monto) !== o.total + (o.shippingCost || 0)) throw new Error('El pago no coincide con el número o importe de este pedido. Revisalo antes de confirmar.');
-        await confirmOrderAndRecordSale(o.id, {
-          status: 'confirmado',
-          pagoparStatus: 'pagado',
-          paidAt: Date.now(),
-          pagoparPayment: {
-            formaPago: st.formaPago,
-            formaPagoId: st.formaPagoId,
-            numeroComprobante: st.numeroComprobante,
-            fechaPago: st.fechaPago,
-            monto: st.monto,
-          },
-        });
-        if (!silent) notify(`✓ ${o.orderId} pagado con ${st.formaPago || 'Pagopar'}.`);
-        return true;
-      }
-      if (!silent) notify(`${o.orderId}: ${st.titulo || 'todavía sin pagar'}.`);
-    } catch (e) {
-      if (!silent) notify(e instanceof Error ? e.message : 'No se pudo consultar Pagopar.');
-    } finally {
-      setBusy(null);
-    }
-    return false;
-  };
-
-  // Al abrir la bandeja, verificamos una vez los pedidos con tarjeta pendientes.
-  const verified = React.useRef(false);
-  useEffect(() => {
-    if (loading || verified.current) return;
-    const pending = orders.filter((o) => o.status === 'pendiente' && o.pagoparHash && o.pagoparStatus !== 'pagado');
-    if (!pending.length) return;
-    verified.current = true;
-    (async () => {
-      let paid = 0;
-      for (const o of pending) if (await verifyCard(o, true)) paid++;
-      if (paid) notify(`✓ ${paid} ${paid === 1 ? 'pago con tarjeta confirmado' : 'pagos con tarjeta confirmados'} por Pagopar.`);
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, orders]);
 
   const filtered = useMemo(() => {
     const q = query.toLowerCase().trim();
@@ -215,11 +163,6 @@ const AdminOrders: React.FC = () => {
                         <ExternalLink size={16} className="text-white opacity-0 group-hover:opacity-100 transition-opacity" />
                       </span>
                     </a>
-                  ) : /pagopar|tarjeta/i.test(o.paymentMethod || '') ? (
-                    <div className={`w-20 h-24 border flex flex-col items-center justify-center gap-1 ${o.pagoparStatus === 'pagado' ? 'border-green-200 bg-green-50 text-green-700' : 'border-dashed border-zinc-200 text-zinc-300'}`}>
-                      <CreditCard size={18} />
-                      <span className="text-[8px] uppercase tracking-wider text-center leading-tight px-1">{o.pagoparStatus === 'pagado' ? 'Pagado' : 'Tarjeta'}<br />Pagopar</span>
-                    </div>
                   ) : (
                     <div className="w-20 h-24 border border-dashed border-zinc-200 flex flex-col items-center justify-center gap-1 text-zinc-300">
                       <FileText size={18} />
@@ -249,22 +192,6 @@ const AdminOrders: React.FC = () => {
                       RUC {o.invoice.ruc} · {o.invoice.razonSocial}
                     </p>
                   )}
-                  {/pagopar|tarjeta/i.test(o.paymentMethod || '') && (
-                    <p className={`inline-flex items-center gap-1.5 mt-2 text-[10px] font-bold uppercase tracking-[0.12em] px-2 py-1 border ${
-                      o.pagoparStatus === 'pagado'
-                        ? 'bg-green-50 text-green-700 border-green-200'
-                        : o.pagoparStatus === 'reversado'
-                          ? 'bg-red-50 text-red-700 border-red-200'
-                          : 'bg-zinc-50 text-zinc-500 border-zinc-200'
-                    }`}>
-                      <CreditCard size={11} />
-                      {o.pagoparStatus === 'pagado'
-                        ? `Pagado con Pagopar${o.pagoparPayment?.formaPago ? ` · ${o.pagoparPayment.formaPago}` : ''}${o.pagoparPayment?.numeroComprobante ? ` · Comp. ${o.pagoparPayment.numeroComprobante}` : ''}`
-                        : o.pagoparStatus === 'reversado'
-                          ? 'Pago con tarjeta reversado'
-                          : 'Tarjeta (Pagopar) · pago pendiente'}
-                    </p>
-                  )}
                 </div>
 
                 {/* Importe + acciones */}
@@ -276,12 +203,6 @@ const AdminOrders: React.FC = () => {
                       {o.items.every(isGiftCard) ? 'Entrega digital' : o.freeShipping ? 'Envío gratis' : (o.shippingCost || 0) > 0 ? `incluye ${fmt(o.shippingCost || 0)} de delivery` : '+ envío'}
                     </span>
                   </div>
-                  {o.status === 'pendiente' && isCardPayment(o.paymentMethod) && o.pagoparHash && (
-                    <button onClick={() => void verifyCard(o)} disabled={busy === o.id}
-                      className="inline-flex items-center gap-1.5 border border-zinc-200 px-3 py-2 text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-600 hover:border-aura-ink hover:text-aura-ink transition-colors disabled:opacity-50">
-                      {busy === o.id ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Verificar pago
-                    </button>
-                  )}
                   {o.status === 'pendiente' && (
                     <div className="flex gap-2">
                       <button onClick={() => cancel(o)} disabled={busy === o.id}

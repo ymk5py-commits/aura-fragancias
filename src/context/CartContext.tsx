@@ -143,7 +143,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const removeFromCart = (id: string) => setCart((prev) => prev.filter((item) => item.id !== id));
 
-  /** Vacía el carrito (después de un pago con tarjeta confirmado). */
+  /** Vacía el carrito. */
   const clearCart = () => setCart([]);
 
   const openCart = () => {

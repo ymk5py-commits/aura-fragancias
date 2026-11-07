@@ -53,23 +53,6 @@ export function validateAddress(value: string): string | null {
   return null;
 }
 
-export function validateEmail(value: string, required = false): string | null {
-  const v = value.trim();
-  if (!v) return required ? 'Necesitamos tu correo para el pago con tarjeta.' : null;
-  if (!/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(v) || v.length > 120) return 'Revisá el correo: ej. nombre@gmail.com.';
-  return null;
-}
-
-/** C.I. paraguaya: 5 a 8 dígitos (se aceptan puntos y dígito verificador de RUC). */
-export function validateDocument(value: string, required = false): string | null {
-  const raw = value.trim();
-  if (!raw) return required ? 'Necesitamos tu número de C.I. para el pago con tarjeta.' : null;
-  if (!/^[\d.\s-]+$/.test(raw)) return 'La C.I. solo puede tener números.';
-  const digits = raw.split('-')[0].replace(/\D/g, '');
-  if (digits.length < 5 || digits.length > 8) return 'Revisá la C.I.: tiene entre 5 y 8 números.';
-  return null;
-}
-
 /* ---------- RUC (factura) ---------- */
 
 /** Dígito verificador del RUC paraguayo (módulo 11, pesos 2..11 desde la derecha). */

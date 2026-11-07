@@ -3,7 +3,7 @@ import { isGiftCard, GIFT_CARD_DAYS, validateGiftCardAmount } from '../lib/giftC
 
 
 import React, { useState, useEffect, useRef } from 'react';
-import { ChevronLeft, Info, MessageCircle, Truck, Wallet, Plus, Minus, Trash2, ShieldCheck, Copy, Check, Upload, Loader2, Landmark, FileText, X, CreditCard, Lock } from 'lucide-react';
+import { ChevronLeft, Info, MessageCircle, Truck, Wallet, Plus, Minus, Trash2, ShieldCheck, Copy, Check, Upload, Loader2, Landmark, FileText, X } from 'lucide-react';
 import { CartItem, Order } from '../types';
 import { useSettings } from '../context/SettingsContext';
 import { trackEvent } from '../lib/pixel';
@@ -11,10 +11,9 @@ import { newEventId, capiTrack } from '../lib/tracking';
 import { toItem, gaBeginCheckout, gaGenerateLead } from '../lib/gtag';
 import { newOrderId, uploadReceipt, saveOrder, validateReceipt, RECEIPT_ACCEPT } from '../lib/ordersService';
 import { errorDetail, errorText, reportIncident } from '../lib/incidentsService';
-import { cldn } from '../lib/img';
-import { PAY_TRANSFER, PAY_CARD, isCardPaymentEnabled, startCardPayment, savePaymentSnapshot } from '../lib/payments';
+import { PAY_TRANSFER } from '../lib/payments';
 import {
-  normalizePhone, normalizeRuc, parseGs, validateAddress, validateCity, validateDocument, validateEmail, validateName,
+  normalizePhone, normalizeRuc, parseGs, validateAddress, validateCity, validateName,
   validatePhone, validateRazonSocial, validateRuc, validateShippingCost,
 } from '../lib/validation';
 
@@ -69,23 +68,16 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
     phone: '',
     cityAndNeighborhood: '',
     address: '',
-    email: '',
-    document: '',
     ruc: '',
     razonSocial: '',
-    // Tarjeta por defecto cuando está habilitada; si no, transferencia.
-    paymentMethod: isCardPaymentEnabled ? PAY_CARD : PAY_TRANSFER,
+    paymentMethod: PAY_TRANSFER,
   });
   const [wantsInvoice, setWantsInvoice] = useState(false);
   /** Datos de factura listos para guardar (solo si la pidió). */
   const invoice = wantsInvoice
     ? { ruc: normalizeRuc(formData.ruc) || formData.ruc.trim(), razonSocial: formData.razonSocial.trim() }
     : undefined;
-  /** Con tarjeta, Pagopar exige correo y C.I. del comprador. */
-  const paysWithCard = isCardPaymentEnabled && formData.paymentMethod === PAY_CARD;
-  // Transacción de Pagopar ya creada (se reutiliza si el guardado falla y se reintenta).
-  const [cardStart, setCardStart] = useState<{ hash: string; url: string } | null>(null);
-  type Field = 'name' | 'phone' | 'cityAndNeighborhood' | 'address' | 'email' | 'document' | 'ruc' | 'razonSocial' | 'shippingCost';
+  type Field = 'name' | 'phone' | 'cityAndNeighborhood' | 'address' | 'ruc' | 'razonSocial' | 'shippingCost';
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({});
   const setField = (field: Field, value: string) => {
     setFormData((f) => ({ ...f, [field]: value }));
@@ -113,7 +105,7 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
   /** Delivery ya coordinado por WhatsApp, si el cliente quiere pagarlo junto con el pedido (opcional). */
   const [delivery, setDelivery] = useState(0);
   const shippingCost = digitalOnly || isFreeShipping ? 0 : delivery;
-  /** Lo que se paga con tarjeta o se transfiere: productos + delivery. */
+  /** Lo que se transfiere: productos + delivery. */
   const totalACobrar = total + shippingCost;
   const fmtGs = (n: number) => `Gs. ${n.toLocaleString('es-PY')}`;
 
@@ -159,8 +151,6 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
     const giftError = cart.filter(isGiftCard).map(item => validateGiftCardAmount(item.price)).find(Boolean);
     if (giftError) { setError(giftError); return; }
     if (cart.filter(isGiftCard).reduce((sum, item) => sum + item.quantity, 0) > 50) { setError('El máximo por pedido es de 50 Gift Cards.'); return; }
-    check('email', validateEmail(formData.email, paysWithCard));
-    check('document', validateDocument(formData.document, paysWithCard));
     check('shippingCost', validateShippingCost(shippingCost));
     if (wantsInvoice) {
       check('ruc', validateRuc(formData.ruc));
@@ -190,106 +180,6 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
     const err = validateReceipt(file);
     setReceiptErr(err);
     setReceipt(err ? null : file);
-  };
-
-  /** Paso 2 (tarjeta): crea la transacción en Pagopar, guarda el pedido y redirige. */
-  const handleCardPayment = async () => {
-    if (sending) return;
-    setSending(true);
-    setError(null);
-    const items = cart.map((item) => ({
-      code: item.perfume.code,
-      name: item.perfume.name,
-      size: item.size,
-      price: item.price,
-      quantity: item.quantity,
-      ...(item.giftCard ? { giftCard: item.giftCard } : {}),
-    }));
-    try {
-      // 1) Transacción en Pagopar (el servidor valida los precios).
-      let start = cardStart;
-      if (!start) {
-        start = await startCardPayment({
-          orderId,
-          name: formData.name.trim(),
-          phone: phoneClean,
-          email: formData.email.trim(),
-          document: formData.document.trim(),
-          address: digitalOnly ? 'Entrega digital por WhatsApp' : formData.address.trim(),
-          cityAndNeighborhood: digitalOnly ? 'Digital' : formData.cityAndNeighborhood.trim(),
-          discountPercent: discount,
-          ...(shippingCost > 0 ? { shippingCost } : {}),
-          // La foto va solo a Pagopar (para su checkout), no se guarda en el pedido.
-          items: items.map((i, idx) => ({ ...i, image: cldn(cart[idx]?.perfume.imageUrl, 400) })),
-          ...(invoice ? { ruc: invoice.ruc, razonSocial: invoice.razonSocial } : {}),
-        });
-        setCardStart(start);
-      }
-
-      // 2) Pedido en la base de datos, con el hash para que el panel pueda verificar el pago.
-      const order: Order = {
-        orderId,
-        status: 'pendiente',
-        name: formData.name.trim(),
-        phone: phoneClean,
-        email: formData.email.trim(),
-        document: formData.document.trim(),
-        cityAndNeighborhood: digitalOnly ? 'Digital' : formData.cityAndNeighborhood.trim(),
-        address: digitalOnly ? 'Entrega digital por WhatsApp' : formData.address.trim(),
-        subtotal,
-        discountPercent: discount,
-        discountAmount,
-        total,
-        ...(shippingCost > 0 ? { shippingCost } : {}),
-        freeShipping: isFreeShipping,
-        items,
-        paymentMethod: PAY_CARD,
-        pagoparHash: start.hash,
-        pagoparStatus: 'pendiente',
-        ...(invoice ? { invoice } : {}),
-      };
-      let docId: string | undefined;
-      try {
-        docId = await saveOrder(order);
-      } catch (e) {
-        // No bloquea el pago: el panel igual lo encuentra por el número de pedido en Pagopar.
-        console.warn('[Äura] No se pudo guardar el pedido:', e);
-        reportIncident({
-          source: 'pedido-no-guardado',
-          message: errorText(e, 'No se pudo guardar el pedido (tarjeta).'),
-          detail: errorDetail(e),
-          orderId,
-          paymentMethod: PAY_CARD,
-          total,
-          customerName: formData.name.trim(),
-          customerPhone: phoneClean,
-        });
-      }
-
-      // 3) Memoria local para la página de resultado (mismo navegador).
-      savePaymentSnapshot(start.hash, {
-        orderId, docId, name: formData.name.trim(), total, ...(shippingCost > 0 ? { shippingCost } : {}), items, createdAt: Date.now(),
-      });
-
-      // 4) A Pagopar.
-      window.location.href = start.url;
-      setTimeout(() => setSending(false), 8000);
-    } catch (e) {
-      const message = errorText(e, 'No pudimos iniciar el pago con tarjeta. Probá con transferencia.');
-      setError(message);
-      setSending(false);
-      // La venta se frena acá: que el panel se entere, con datos para recuperarla.
-      reportIncident({
-        source: 'pago-tarjeta',
-        message,
-        detail: errorDetail(e),
-        orderId,
-        paymentMethod: PAY_CARD,
-        total: totalACobrar,
-        customerName: formData.name.trim(),
-        customerPhone: phoneClean,
-      });
-    }
   };
 
   /** Paso 2: sube el comprobante, guarda el pedido y abre WhatsApp. */
@@ -432,7 +322,7 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
       {/* Pasos */}
       <div className="container mx-auto px-4 sm:px-12 mt-6 sm:mt-10">
         <div className="flex items-center justify-center gap-3 sm:gap-4 mb-6 sm:mb-10">
-          {[{ n: 1, k: 'datos', label: 'Tus datos' }, { n: 2, k: 'pago', label: paysWithCard ? 'Pago con tarjeta' : 'Pago y comprobante' }].map((s, i) => {
+          {[{ n: 1, k: 'datos', label: 'Tus datos' }, { n: 2, k: 'pago', label: 'Pago y comprobante' }].map((s, i) => {
             const active = step === s.k;
             const done = s.k === 'datos' && step === 'pago';
             return (
@@ -514,7 +404,7 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
                         }} />
                       <FieldError msg={fieldErrors.shippingCost} />
                       <p className="text-[11px] text-zinc-500 leading-relaxed mt-2">
-                        Si ya coordinaste el envío con Äura, cargá el monto y lo {paysWithCard ? 'pagás con la tarjeta' : 'sumás a la transferencia'} junto
+                        Si ya coordinaste el envío con Äura, cargá el monto y lo sumás a la transferencia junto
                         con el pedido. Si lo dejás vacío, te lo cotizamos por WhatsApp según tu zona.
                       </p>
                     </div>
@@ -550,89 +440,11 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
                   </div>
                   <div>
                     <label className={labelCls}>MÉTODO DE PAGO</label>
-                    {isCardPaymentEnabled ? (
-                      <div className="space-y-2">
-                        {[
-                          { id: PAY_CARD, label: 'Tarjeta de crédito o débito', hint: 'Pago online seguro procesado por Pagopar. También QR y billeteras.', icon: CreditCard },
-                          { id: PAY_TRANSFER, label: 'Transferencia bancaria', hint: 'Te mostramos los datos de la cuenta y adjuntás el comprobante.', icon: Landmark },
-                        ].map((opt) => {
-                          const active = formData.paymentMethod === opt.id;
-                          const Icon = opt.icon;
-                          return (
-                            <label key={opt.id}
-                              className={`flex items-start gap-4 px-4 sm:px-6 py-4 rounded-sm border cursor-pointer transition-colors ${
-                                active ? 'border-aura-ink bg-zinc-50' : 'border-zinc-100 bg-zinc-50/50 hover:border-zinc-300'
-                              }`}>
-                              <input type="radio" name="paymentMethod" value={opt.id} checked={active}
-                                onChange={() => setFormData({ ...formData, paymentMethod: opt.id })}
-                                className="mt-1 accent-aura-ink" />
-                              <Icon size={18} className="mt-0.5 shrink-0 text-zinc-900" />
-                              <span className="min-w-0">
-                                <span className="block text-sm font-semibold text-zinc-900">{opt.label}</span>
-                                <span className="block text-[11px] text-zinc-500 leading-relaxed mt-0.5">{opt.hint}</span>
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    ) : (
                       <div className="w-full bg-zinc-50/50 border-none px-4 sm:px-6 py-4 sm:py-5 rounded-sm text-sm text-zinc-900 font-medium">
                         Transferencia Bancaria / QR
                       </div>
-                    )}
                   </div>
-                  {paysWithCard && (
-                    <>
-                      <div>
-                        <label className={labelCls}>CORREO ELECTRÓNICO</label>
-                        <input type="email" placeholder="tu@correo.com" className={inputCls} autoComplete="email" maxLength={120}
-                          aria-invalid={Boolean(fieldErrors.email)}
-                          value={formData.email} onChange={(e) => setField('email', e.target.value)} />
-                        <FieldError msg={fieldErrors.email} />
-                        <p className="text-[11px] text-zinc-400 mt-2">Lo pide Pagopar para el pago con tarjeta.</p>
-                      </div>
-                      <div>
-                        <label className={labelCls}>C.I. (SOLO NÚMEROS)</label>
-                        <input type="text" inputMode="numeric" placeholder="4348713" className={inputCls} maxLength={12}
-                          aria-invalid={Boolean(fieldErrors.document)}
-                          value={formData.document} onChange={(e) => setField('document', e.target.value.replace(/[^\d.\s-]/g, ''))} />
-                        <FieldError msg={fieldErrors.document} />
-                        <p className="text-[11px] text-zinc-400 mt-2">Sin puntos ni dígito verificador. Lo pide Pagopar para el pago con tarjeta.</p>
-                      </div>
-                    </>
-                  )}
                 </div>
-              </div>
-            ) : paysWithCard ? (
-              <div className="bg-white p-6 sm:p-10 shadow-sm border border-zinc-50 rounded-sm">
-                <div className="flex items-center gap-3 mb-6 border-b border-zinc-100 pb-4 sm:pb-6">
-                  <CreditCard size={18} className="text-zinc-900" />
-                  <h2 className="text-xs sm:text-sm font-bold uppercase tracking-[0.3em] text-zinc-900">PAGO CON TARJETA</h2>
-                </div>
-
-                <div className="bg-aura-ink text-white p-5 sm:p-6 rounded-sm mb-6 flex items-center justify-between gap-4">
-                  <div>
-                    <span className="block text-[9px] font-bold uppercase tracking-[0.25em] text-aura-gold mb-1">Monto a pagar</span>
-                    <span className="block text-2xl sm:text-3xl font-bold tabular">{fmtGs(totalACobrar)}</span>
-                    <span className="block text-[9px] text-white/50 uppercase tracking-widest mt-1">
-                      {digitalOnly ? 'Entrega digital por WhatsApp, sin costo' : isFreeShipping ? 'Envío gratis incluido' : shippingCost > 0 ? `Incluye ${fmtGs(shippingCost)} de delivery` : 'Envío aparte · lo coordinamos por WhatsApp'}
-                    </span>
-                  </div>
-                  <span className="text-[9px] font-bold uppercase tracking-[0.15em] text-white/60 text-right shrink-0">
-                    Pedido<br /><span className="text-white tabular">{orderId}</span>
-                  </span>
-                </div>
-
-                <p className="text-sm text-zinc-700 leading-relaxed">
-                  Al tocar <strong>Pagar con tarjeta</strong> te llevamos al checkout seguro de <strong>Pagopar</strong>,
-                  donde podés pagar con tarjeta de crédito o débito (Visa, Mastercard y otras, con cuotas según tu banco),
-                  código QR o billetera electrónica. Al terminar volvés a Äura con la confirmación del pago.
-                </p>
-                <ul className="mt-5 space-y-2 text-[11px] text-zinc-500">
-                  <li className="flex items-center gap-2"><Lock size={12} className="text-aura-gold-deep shrink-0" /> Tus datos de tarjeta los procesa Pagopar/Bancard; nunca pasan por nuestra web.</li>
-                  <li className="flex items-center gap-2"><Check size={12} className="text-aura-gold-deep shrink-0" /> El pedido se confirma solo cuando Pagopar aprueba el pago.</li>
-                  <li className="flex items-center gap-2"><MessageCircle size={12} className="text-aura-gold-deep shrink-0" /> {digitalOnly ? 'Te enviamos la Gift Card en PDF por WhatsApp después de verificar el pago.' : shippingCost > 0 ? 'El delivery ya queda pago: después de la confirmación coordinamos la entrega por WhatsApp.' : 'El envío lo coordinamos por WhatsApp después de la confirmación.'}</li>
-                </ul>
               </div>
             ) : (
               <>
@@ -803,7 +615,7 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
               <div className="border-t-[1px] border-dashed border-zinc-200 pt-4 sm:pt-6 flex justify-between items-end gap-3 mb-3">
                 <div className="flex flex-col leading-none">
                   <span className="text-lg sm:text-2xl font-luxury font-bold text-zinc-900">TOTAL</span>
-                  <span className="text-[9px] sm:text-[10px] text-zinc-400 uppercase tracking-[0.18em] mt-1">{paysWithCard ? 'a pagar' : 'a transferir'}</span>
+                  <span className="text-[9px] sm:text-[10px] text-zinc-400 uppercase tracking-[0.18em] mt-1">a transferir</span>
                 </div>
                 <span className="text-lg sm:text-2xl font-bold text-zinc-900 whitespace-nowrap">{fmtGs(totalACobrar)}</span>
               </div>
@@ -811,7 +623,7 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
               {!digitalOnly && !isFreeShipping && shippingCost === 0 && (
                 <p className="text-[10px] sm:text-[11px] text-zinc-500 leading-relaxed mb-6 sm:mb-8">
                   El envío no está incluido: se cotiza según tu zona y lo coordinamos por WhatsApp
-                  después de tu pedido. Por ahora {paysWithCard ? 'pagás' : 'transferí'} solamente este monto.
+                  después de tu pedido. Por ahora transferí solamente este monto.
                   Si ya lo coordinaste, podés cargarlo en el formulario y pagarlo junto con el pedido.
                 </p>
               )}
@@ -838,17 +650,8 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
                   onClick={goToPayment}
                   className="w-full bg-aura-ink text-white py-4 sm:py-5 rounded-sm text-[10px] sm:text-[11px] font-bold tracking-[0.2em] uppercase flex items-center justify-center gap-3 hover:bg-aura-gold transition-all shadow-[0_10px_30px_-10px_rgba(12,10,9,0.4)] active:scale-95"
                 >
-                  {paysWithCard ? <CreditCard size={17} /> : <Landmark size={17} />}
+                  <Landmark size={17} />
                   CONTINUAR AL PAGO
-                </button>
-              ) : paysWithCard ? (
-                <button
-                  onClick={handleCardPayment}
-                  disabled={sending}
-                  className="w-full bg-aura-ink text-white py-4 sm:py-5 rounded-sm text-[10px] sm:text-[11px] font-bold tracking-[0.2em] uppercase flex items-center justify-center gap-3 hover:bg-aura-gold transition-all shadow-[0_10px_30px_-10px_rgba(12,10,9,0.4)] active:scale-95 disabled:opacity-60"
-                >
-                  {sending ? <Loader2 size={18} className="animate-spin" /> : <CreditCard size={18} />}
-                  {sending ? 'ABRIENDO PAGOPAR…' : 'PAGAR CON TARJETA'}
                 </button>
               ) : (
                 <button

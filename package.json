@@ -12,6 +12,7 @@
     "test:users": "node --test scripts/test-admin-users.mjs",
     "test:whatsapp": "npm --prefix functions test",
     "test:gift-cards": "node --test scripts/test-gift-cards.mjs",
+    "test:product-codes": "node --test scripts/test-product-codes.mjs",
     "test:labels": "node --test scripts/test-labels.mjs",
     "test:images": "node --test scripts/test-images.mjs",
     "test:artwork": "node --test scripts/test-product-artwork.mjs",

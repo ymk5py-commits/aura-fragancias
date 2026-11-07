@@ -1,13 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Upload, Loader2, Image as ImageIcon } from 'lucide-react';
 import { Perfume, Gender, Category, Badge } from '../types';
 import { saveProduct, uploadProductImage } from '../lib/productsService';
 import { cldn } from '../lib/img';
+import { productArtworkUrl } from '../lib/productArtwork';
+import { isArtworkCode, isAutoImage, nextProductCode } from '../lib/productCodes';
 
 interface Props {
   product: Perfume | null; // null = nuevo
+  /** Códigos que ya existen: sirven para proponer el siguiente y no pisar un producto. */
+  existingCodes: string[];
   onClose: () => void;
   onSaved: () => void;
 }
@@ -45,8 +49,13 @@ const BADGES: { value: Badge | ''; label: string }[] = [
   { value: 'New', label: 'Nuevo' },
 ];
 
-const ProductForm: React.FC<Props> = ({ product, onClose, onSaved }) => {
-  const [form, setForm] = useState<Perfume>(product ? { ...product } : { ...empty });
+const ProductForm: React.FC<Props> = ({ product, existingCodes, onClose, onSaved }) => {
+  const isNew = !product;
+  const [form, setForm] = useState<Perfume>(() =>
+    product ? { ...product } : { ...empty, code: nextProductCode(empty.gender, existingCodes) },
+  );
+  // El código de un producto nuevo sigue al género hasta que se escribe uno a mano.
+  const [codeEdited, setCodeEdited] = useState(false);
   const [notesText, setNotesText] = useState((product?.notes || []).join(', '));
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -55,17 +64,37 @@ const ProductForm: React.FC<Props> = ({ product, onClose, onSaved }) => {
   const set = <K extends keyof Perfume>(key: K, value: Perfume[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
 
+  const setGender = (gender: Gender) =>
+    setForm((f) => ({ ...f, gender, ...(isNew && !codeEdited ? { code: nextProductCode(gender, existingCodes) } : {}) }));
+
+  const notes = notesText.split(',').map((n) => n.trim()).filter(Boolean);
+  const code = form.code.trim().toUpperCase();
+  const auto = isAutoImage(form.imageUrl);
+
+  // Vista previa: la misma imagen que muestra la tienda (frasco, código, notas y agua).
+  // Se pide con una pausa para no recomponerla en cada tecla.
+  const artUrl = auto ? productArtworkUrl({ code, notes, imageUrl: '' }) : form.imageUrl;
+  const [previewUrl, setPreviewUrl] = useState(artUrl);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setPreviewUrl(artUrl), 500);
+    return () => clearTimeout(timer);
+  }, [artUrl]);
+  useEffect(() => {
+    setPreviewFailed(false);
+  }, [previewUrl]);
+
   const handleImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!form.code.trim()) {
+    if (!code) {
       setError('Poné primero el código del producto antes de subir la imagen.');
       return;
     }
     setError('');
     setUploading(true);
     try {
-      const url = await uploadProductImage(file, form.code);
+      const url = await uploadProductImage(file, code);
       set('imageUrl', url);
     } catch (err) {
       setError('No se pudo subir la imagen. Revisá tu conexión y que tu cuenta sea de administrador.');
@@ -77,8 +106,20 @@ const ProductForm: React.FC<Props> = ({ product, onClose, onSaved }) => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.code.trim() || !form.name.trim()) {
-      setError('El código y el nombre son obligatorios.');
+    if (!form.name.trim()) {
+      setError('Escribí el nombre del perfume.');
+      return;
+    }
+    if (!code) {
+      setError('Falta el código del producto.');
+      return;
+    }
+    if (isNew && existingCodes.some((c) => c.trim().toUpperCase() === code)) {
+      setError(`Ya existe un producto con el código ${code}. Cambialo o editá el que ya está.`);
+      return;
+    }
+    if (auto && !isArtworkCode(code)) {
+      setError('La imagen automática solo funciona con códigos como CC123, DD123 o UU123. Cambiá el código o subí una imagen.');
       return;
     }
     setError('');
@@ -86,7 +127,10 @@ const ProductForm: React.FC<Props> = ({ product, onClose, onSaved }) => {
     try {
       await saveProduct({
         ...form,
-        notes: notesText.split(',').map((n) => n.trim()).filter(Boolean),
+        code,
+        notes,
+        // La imagen automática se guarda con las notas finales: el feed de Google y la miniatura del panel la leen de acá.
+        imageUrl: auto ? productArtworkUrl({ code, notes, imageUrl: '' }) : form.imageUrl,
       });
       onSaved();
     } catch (err) {
@@ -115,110 +159,145 @@ const ProductForm: React.FC<Props> = ({ product, onClose, onSaved }) => {
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5">
-          {/* Image */}
-          <div className="flex gap-4 items-start">
-            <div className="w-28 h-32 shrink-0 bg-aura-ivory border border-zinc-100 flex items-center justify-center overflow-hidden">
-              {form.imageUrl ? (
-                <img src={cldn(form.imageUrl, 300)} alt="preview" className="w-full h-full object-cover" />
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+            <div className="w-32 h-40 shrink-0 mx-auto sm:mx-0 bg-aura-ivory border border-zinc-100 flex items-center justify-center overflow-hidden">
+              {previewUrl && !previewFailed ? (
+                <img
+                  src={cldn(previewUrl, 300)}
+                  alt="Vista previa de la imagen"
+                  className="w-full h-full object-contain"
+                  onError={() => setPreviewFailed(true)}
+                />
               ) : (
                 <ImageIcon size={26} className="text-zinc-300" />
               )}
             </div>
-            <div className="flex-1">
-              <span className={labelCls}>Imagen del producto</span>
-              <label className="inline-flex items-center gap-2 cursor-pointer border border-zinc-300 px-4 py-2.5 text-[11px] font-bold uppercase tracking-[0.15em] text-zinc-700 hover:border-aura-ink transition-colors">
-                {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-                {uploading ? 'Subiendo…' : 'Subir imagen'}
-                <input type="file" accept="image/*" onChange={handleImage} className="hidden" disabled={uploading} />
+            <div className="w-full flex-1 space-y-4">
+              <label className="block">
+                <span className={labelCls}>Nombre *</span>
+                <input
+                  autoFocus={isNew}
+                  value={form.name}
+                  onChange={(e) => set('name', e.target.value)}
+                  className={inputCls}
+                  placeholder="The Most Wanted Parfum"
+                />
               </label>
-              <input
-                type="url"
-                value={form.imageUrl}
-                onChange={(e) => set('imageUrl', e.target.value)}
-                placeholder="…o pegá una URL de imagen"
-                className={`${inputCls} mt-2`}
-              />
+              <div className="grid grid-cols-2 gap-4">
+                <label>
+                  <span className={labelCls}>Género</span>
+                  <select value={form.gender} onChange={(e) => setGender(e.target.value as Gender)} className={inputCls}>
+                    {GENDERS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className={labelCls}>Código{isNew && !codeEdited ? ' (automático)' : ''}</span>
+                  <input
+                    value={form.code}
+                    onChange={(e) => { setCodeEdited(true); set('code', e.target.value.toUpperCase()); }}
+                    className={inputCls}
+                    placeholder="CC180"
+                  />
+                </label>
+              </div>
+              <p className="text-[11px] text-zinc-500 leading-relaxed">
+                {auto
+                  ? 'La imagen se crea sola con el código y las notas. Para un perfume nuevo alcanza con el nombre.'
+                  : 'Estás usando una foto propia. En “Más datos” podés volver a la imagen automática.'}
+              </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <label>
-              <span className={labelCls}>Código *</span>
-              <input value={form.code} onChange={(e) => set('code', e.target.value.toUpperCase())} className={inputCls} placeholder="CC180" />
-            </label>
-            <label>
-              <span className={labelCls}>Inspiración (marca)</span>
-              <input value={form.inspiration} onChange={(e) => set('inspiration', e.target.value)} className={inputCls} placeholder="Azzaro" />
-            </label>
-          </div>
+          <details open={!isNew} className="border border-zinc-100">
+            <summary className="cursor-pointer px-4 py-3 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500">
+              Más datos{isNew ? ' (opcional)' : ''}
+            </summary>
+            <div className="space-y-5 p-4 pt-2">
+              <label className="block">
+                <span className={labelCls}>Inspiración (marca)</span>
+                <input value={form.inspiration} onChange={(e) => set('inspiration', e.target.value)} className={inputCls} placeholder="Azzaro" />
+              </label>
 
-          <label className="block">
-            <span className={labelCls}>Nombre *</span>
-            <input value={form.name} onChange={(e) => set('name', e.target.value)} className={inputCls} placeholder="The Most Wanted Parfum" />
-          </label>
+              <label className="block">
+                <span className={labelCls}>Familia olfativa</span>
+                <input value={form.family} onChange={(e) => set('family', e.target.value)} className={inputCls} placeholder="ORIENTAL ESPECIADO" />
+              </label>
 
-          <label className="block">
-            <span className={labelCls}>Familia olfativa</span>
-            <input value={form.family} onChange={(e) => set('family', e.target.value)} className={inputCls} placeholder="ORIENTAL ESPECIADO" />
-          </label>
+              <label className="block">
+                <span className={labelCls}>Notas (separadas por coma)</span>
+                <input value={notesText} onChange={(e) => setNotesText(e.target.value)} className={inputCls} placeholder="CARDAMOMO, TOFFEE, MADERA AMBARADA" />
+                <span className="mt-1.5 block text-[11px] text-zinc-500">Con notas como VAINILLA, ROSA o MADERA, la imagen suma esas frutas y flores.</span>
+              </label>
 
-          <label className="block">
-            <span className={labelCls}>Notas (separadas por coma)</span>
-            <input value={notesText} onChange={(e) => setNotesText(e.target.value)} className={inputCls} placeholder="CARDAMOMO, TOFFEE, MADERA AMBARADA" />
-          </label>
+              <label className="block">
+                <span className={labelCls}>Descripción (SEO · 100-150 palabras, única por producto)</span>
+                <textarea
+                  value={form.description || ''}
+                  onChange={(e) => set('description', e.target.value)}
+                  rows={4}
+                  className={inputCls}
+                  placeholder="Historia y carácter del perfume: a qué huele, para qué ocasión, a quién le va. Si se deja vacío, la web genera un texto automático con los datos del producto."
+                />
+              </label>
 
-          <label className="block">
-            <span className={labelCls}>Descripción (SEO · 100-150 palabras, única por producto)</span>
-            <textarea
-              value={form.description || ''}
-              onChange={(e) => set('description', e.target.value)}
-              rows={4}
-              className={inputCls}
-              placeholder="Historia y carácter del perfume: a qué huele, para qué ocasión, a quién le va. Si se deja vacío, la web genera un texto automático con los datos del producto."
-            />
-          </label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                <label>
+                  <span className={labelCls}>Categoría</span>
+                  <select value={form.category} onChange={(e) => set('category', e.target.value as Category)} className={inputCls}>
+                    {CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className={labelCls}>Intensidad (1-5)</span>
+                  <input type="number" min={1} max={5} value={form.intensity} onChange={(e) => set('intensity', Number(e.target.value))} className={inputCls} />
+                </label>
+                <label>
+                  <span className={labelCls}>Duración</span>
+                  <input value={form.duration} onChange={(e) => set('duration', e.target.value)} className={inputCls} placeholder="12h+" />
+                </label>
+              </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <label>
-              <span className={labelCls}>Género</span>
-              <select value={form.gender} onChange={(e) => set('gender', e.target.value as Gender)} className={inputCls}>
-                {GENDERS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
-              </select>
-            </label>
-            <label>
-              <span className={labelCls}>Categoría</span>
-              <select value={form.category} onChange={(e) => set('category', e.target.value as Category)} className={inputCls}>
-                {CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-              </select>
-            </label>
-            <label>
-              <span className={labelCls}>Intensidad (1-5)</span>
-              <input type="number" min={1} max={5} value={form.intensity} onChange={(e) => set('intensity', Number(e.target.value))} className={inputCls} />
-            </label>
-            <label>
-              <span className={labelCls}>Duración</span>
-              <input value={form.duration} onChange={(e) => set('duration', e.target.value)} className={inputCls} placeholder="12h+" />
-            </label>
-          </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                <label>
+                  <span className={labelCls}>Etiqueta</span>
+                  <select value={form.badge || ''} onChange={(e) => set('badge', (e.target.value || undefined) as Badge | undefined)} className={inputCls}>
+                    {BADGES.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className={labelCls}>Ventas (Top)</span>
+                  <input type="number" min={0} value={form.salesScore || 0} onChange={(e) => set('salesScore', Number(e.target.value))} className={inputCls} />
+                </label>
+                <label className="flex items-end pb-1">
+                  <span className="inline-flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={form.visible !== false} onChange={(e) => set('visible', e.target.checked)} className="w-4 h-4 accent-aura-gold" />
+                    <span className="text-[11px] font-bold uppercase tracking-[0.15em] text-zinc-700">Visible en la tienda</span>
+                  </span>
+                </label>
+              </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-            <label>
-              <span className={labelCls}>Etiqueta</span>
-              <select value={form.badge || ''} onChange={(e) => set('badge', (e.target.value || undefined) as Badge | undefined)} className={inputCls}>
-                {BADGES.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
-              </select>
-            </label>
-            <label>
-              <span className={labelCls}>Ventas (Top)</span>
-              <input type="number" min={0} value={form.salesScore || 0} onChange={(e) => set('salesScore', Number(e.target.value))} className={inputCls} />
-            </label>
-            <label className="flex items-end pb-1">
-              <span className="inline-flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={form.visible !== false} onChange={(e) => set('visible', e.target.checked)} className="w-4 h-4 accent-aura-gold" />
-                <span className="text-[11px] font-bold uppercase tracking-[0.15em] text-zinc-700">Visible en la tienda</span>
-              </span>
-            </label>
-          </div>
+              <div>
+                <span className={labelCls}>Foto propia (opcional)</span>
+                <label className="inline-flex items-center gap-2 cursor-pointer border border-zinc-300 px-4 py-2.5 text-[11px] font-bold uppercase tracking-[0.15em] text-zinc-700 hover:border-aura-ink transition-colors">
+                  {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                  {uploading ? 'Subiendo…' : 'Subir imagen'}
+                  <input type="file" accept="image/*" onChange={handleImage} className="hidden" disabled={uploading} />
+                </label>
+                <input
+                  type="url"
+                  value={auto ? '' : form.imageUrl}
+                  onChange={(e) => set('imageUrl', e.target.value)}
+                  placeholder="…o pegá una URL de imagen"
+                  className={`${inputCls} mt-2`}
+                />
+                {!auto && (
+                  <button type="button" onClick={() => set('imageUrl', '')} className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-aura-wine underline underline-offset-4">
+                    Volver a la imagen automática
+                  </button>
+                )}
+              </div>
+            </div>
+          </details>
 
           {error && <p className="text-[11px] text-red-600 bg-red-50 border border-red-100 px-3 py-2" role="alert">{error}</p>}
 

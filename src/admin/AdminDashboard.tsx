@@ -347,6 +347,7 @@ const AdminDashboard: React.FC = () => {
       {showForm && (
         <ProductForm
           product={editing}
+          existingCodes={products.map((p) => p.code)}
           onClose={() => setShowForm(false)}
           onSaved={() => { setShowForm(false); notify(editing ? 'Producto actualizado.' : 'Producto creado.'); }}
         />

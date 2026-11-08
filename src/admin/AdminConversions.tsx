@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Loader2, CheckCircle2, AlertTriangle, Send } from 'lucide-react';
+import { adminAuthHeaders } from '../lib/adminToken';
 
 /**
  * Cierre del loop de venta. Cuando el vendedor confirma el pago en WhatsApp,
@@ -30,7 +31,7 @@ const AdminSales: React.FC = () => {
     try {
       const res = await fetch('/api/meta-capi', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await adminAuthHeaders()) },
         body: JSON.stringify({
           eventName: 'Purchase',
           eventId: orderId,

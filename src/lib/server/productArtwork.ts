@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { BOTANICAL_KEYS, type BotanicalKey } from '../productArtwork';
+import type { BotanicalKey } from '../productArtwork';
 import { LABEL_GLYPHS } from './labelGlyphs';
 
 const wine = '#580c17';
@@ -9,13 +9,6 @@ const assets = path.join(process.cwd(), 'public/products/botanico-v3/_assets');
 const waterAsset = path.join(process.cwd(), 'public/products/botanico-v4/_assets/agua-splash.png');
 const floral = new Set(['peonia', 'rosa', 'azahar', 'jazmin', 'iris', 'orquidea', 'lavanda', 'flor-durazno', 'magnolia', 'fresia', 'nardo', 'lirio-valles']);
 export type ProductArtworkStyle = 'classic' | 'expressive';
-
-export function parseArtworkNotes(value: string): BotanicalKey[] | null {
-  if (!value) return [];
-  const keys = value.split(',');
-  if (keys.length > 3 || new Set(keys).size !== keys.length || keys.some(key => !BOTANICAL_KEYS.includes(key))) return null;
-  return keys as BotanicalKey[];
-}
 
 function label(y: number, text: string, size: number, spacing = 1): string {
   const scale = size / LABEL_GLYPHS.unitsPerEm;

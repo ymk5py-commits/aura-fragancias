@@ -1,18 +1,29 @@
-import { parseArtworkNotes, renderProductArtwork, renderProductCutout } from '../../../../lib/server/productArtwork';
+import { getProducts } from '../../../../lib/serverData';
+import { parseArtworkParams, resolveCatalogArtwork } from '../../../../lib/server/artworkRequest';
+import { renderProductArtwork, renderProductCutout } from '../../../../lib/server/productArtwork';
 
 export const runtime = 'nodejs';
 
+/**
+ * Imagen de un perfume del catálogo (frasco, código, notas y agua). Solo se dibuja lo que está en el
+ * catálogo y con sus notas reales: una URL inventada no cuesta CPU. La vista previa de un perfume que
+ * todavía no existe pasa por /api/admin/perfume-art, que exige sesión de administradora.
+ */
 export async function GET(request: Request, { params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
   const url = new URL(request.url);
-  const keys = parseArtworkNotes(url.searchParams.get('notes') || '');
-  const view = url.searchParams.get('view') || '';
-  const version = url.searchParams.get('v') || '';
-  if (!/^(CC|DD|UU)\d{3,6}$/.test(code) || !keys || !['1', '2', '3', '4'].includes(version) || !['', 'cutout'].includes(view)) {
-    return new Response('Imagen no disponible', { status: 400 });
+  const parsed = parseArtworkParams({ code, notes: url.searchParams.get('notes'), version: url.searchParams.get('v'), view: url.searchParams.get('view') });
+  if (!parsed) return new Response('Imagen no disponible', { status: 400 });
+
+  const { products } = await getProducts();
+  const resolved = resolveCatalogArtwork(parsed, products);
+  if (resolved.kind === 'notfound') return new Response('Imagen no disponible', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  if (resolved.kind === 'redirect') {
+    return new Response(null, { status: 308, headers: { Location: resolved.location, 'Cache-Control': 'public, max-age=60' } });
   }
+
+  const { keys, style, view } = resolved.params;
   try {
-    const style = version === '4' ? 'expressive' : 'classic';
     const image = await (view === 'cutout' ? renderProductCutout(code, keys, style) : renderProductArtwork(code, keys, style));
     return new Response(new Uint8Array(image), {
       headers: {

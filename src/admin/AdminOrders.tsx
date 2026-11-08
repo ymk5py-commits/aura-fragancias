@@ -8,6 +8,7 @@ import { Order, OrderStatus } from '../types';
 import { isGiftCard } from '../lib/giftCards';
 import { subscribeOrders, setOrderStatus } from '../lib/ordersService';
 import { confirmOrderAndRecordSale, cancelOrderAndSale } from '../lib/salesService';
+import { adminAuthHeaders } from '../lib/adminToken';
 
 const STATUS_STYLE: Record<OrderStatus, string> = {
   pendiente: 'bg-amber-50 text-amber-700 border-amber-200',
@@ -57,7 +58,7 @@ const AdminOrders: React.FC = () => {
       await confirmOrderAndRecordSale(o.id, { paidAt: Date.now() });
       const res = await fetch('/api/meta-capi', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await adminAuthHeaders()) },
         body: JSON.stringify({
           eventName: 'Purchase',
           eventId: o.orderId,

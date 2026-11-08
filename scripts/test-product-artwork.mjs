@@ -71,24 +71,34 @@ test('los perfiles que quedaban con un detalle ahora ofrecen tres notas distinta
   assert.equal(catalogNotes.catalogOlfactoryNotes(custom), custom.notes);
 });
 
-test('el endpoint rechaza inyección, claves ajenas y composiciones ilimitadas antes de renderizar', async () => {
-  const actual = load('../src/lib/server/productArtwork.ts', {
-    'node:fs/promises': {}, 'node:path': { default: { join: () => '' } }, sharp: {}, '../productArtwork': art, './labelGlyphs': {},
-  });
+test('el endpoint rechaza lo mal formado y lo que no es del catálogo antes de renderizar', async () => {
+  const artworkRequest = load('../src/lib/server/artworkRequest.ts', { '../productArtwork': art, '../catalogNotes': catalogNotes });
   const calls = [];
+  let catalogReads = 0;
   const route = load('../src/app/api/perfume-art/[code]/route.ts', {
+    '../../../../lib/serverData': { getProducts: async () => { catalogReads++; return { products: [{ code: 'DD161', notes: ['VAINILLA', 'PEONÍA', 'BERGAMOTA'] }] }; } },
+    '../../../../lib/server/artworkRequest': artworkRequest,
     '../../../../lib/server/productArtwork': {
-      parseArtworkNotes: actual.parseArtworkNotes,
       renderProductArtwork: async (code, keys, style) => { calls.push({ code, keys, style }); return new Uint8Array([255, 216, 255]); },
       renderProductCutout: async (code, keys, style) => { calls.push({ code, keys, style, cutout: true }); return new Uint8Array([137, 80, 78, 71]); },
     },
   });
   const request = (code, notes, version = '4', view = '') => route.GET(new Request(`https://example.com/api/perfume-art/x?v=${version}&notes=${encodeURIComponent(notes)}&view=${encodeURIComponent(view)}`), { params: Promise.resolve({ code }) });
+  // Mal formadas: 400 sin leer el catálogo ni renderizar.
   for (const [code, notes, version] of [['<script>', 'rosa', '1'], ['DD161', '../../private', '1'], ['DD161', 'rosa,rosa', '1'], ['DD161', 'rosa,limon,pera,coco', '1'], ['DD161', 'rosa', '99']]) {
     assert.equal((await request(code, notes, version)).status, 400);
   }
-  assert.equal(calls.length, 0);
   assert.equal((await request('DD161', 'rosa', '3', '../../private')).status, 400);
+  assert.equal(calls.length, 0);
+  assert.equal(catalogReads, 0);
+  // Código que no está en el catálogo: 404 que no se guarda en caché, y no cuesta un render.
+  const missing = await request('DD999', 'peonia');
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get('Cache-Control'), 'no-store');
+  // Notas que no son las del catálogo: se redirige a la URL correcta en lugar de dibujar otra variante.
+  const redirect = await request('DD161', 'rosa');
+  assert.equal(redirect.status, 308);
+  assert.equal(redirect.headers.get('Location'), '/api/perfume-art/DD161?v=4&notes=peonia%2Cvainilla%2Cbergamota');
   assert.equal(calls.length, 0);
   const response = await request('DD161', 'peonia,vainilla,bergamota');
   assert.equal(response.status, 200);

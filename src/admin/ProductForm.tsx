@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Upload, Loader2, Image as ImageIcon } from 'lucide-react';
 import { Perfume, Gender, Category, Badge } from '../types';
 import { saveProduct, uploadProductImage } from '../lib/productsService';
 import { cldn } from '../lib/img';
-import { productArtworkUrl } from '../lib/productArtwork';
+import { productArtworkUrl, productBotanicals } from '../lib/productArtwork';
+import { catalogOlfactoryNotes } from '../lib/catalogNotes';
+import { adminAuthHeaders } from '../lib/adminToken';
 import { isArtworkCode, isAutoImage, nextProductCode } from '../lib/productCodes';
 
 interface Props {
@@ -72,17 +74,39 @@ const ProductForm: React.FC<Props> = ({ product, existingCodes, onClose, onSaved
   const auto = isAutoImage(form.imageUrl);
 
   // Vista previa: la misma imagen que muestra la tienda (frasco, código, notas y agua).
-  // Se pide con una pausa para no recomponerla en cada tecla.
-  const artUrl = auto ? productArtworkUrl({ code, notes, imageUrl: '' }) : form.imageUrl;
-  const [previewUrl, setPreviewUrl] = useState(artUrl);
+  // Un perfume nuevo todavía no está en el catálogo público, así que se pide a la ruta de
+  // administración con la sesión del panel y se muestra como imagen local. Se pide con una
+  // pausa para no recomponerla en cada tecla.
+  const [previewUrl, setPreviewUrl] = useState('');
   const [previewFailed, setPreviewFailed] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setPreviewUrl(artUrl), 500);
-    return () => clearTimeout(timer);
-  }, [artUrl]);
+  const previewBlob = useRef('');
+  const showPreview = (url: string, isBlob: boolean) => {
+    if (previewBlob.current) URL.revokeObjectURL(previewBlob.current);
+    previewBlob.current = isBlob ? url : '';
+    setPreviewUrl(url);
+  };
+  useEffect(() => () => { if (previewBlob.current) URL.revokeObjectURL(previewBlob.current); }, []);
+  const notesKey = notes.join(',');
   useEffect(() => {
     setPreviewFailed(false);
-  }, [previewUrl]);
+    if (!auto) { showPreview(form.imageUrl, false); return; }
+    if (!isArtworkCode(code)) { showPreview('', false); return; }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const query = new URLSearchParams({ code, notes: productBotanicals(catalogOlfactoryNotes({ code, notes })).join(',') });
+        const res = await fetch(`/api/admin/perfume-art?${query}`, { headers: await adminAuthHeaders() });
+        if (!res.ok) throw new Error(String(res.status));
+        const url = URL.createObjectURL(await res.blob());
+        if (cancelled) URL.revokeObjectURL(url);
+        else showPreview(url, true);
+      } catch {
+        if (!cancelled) setPreviewFailed(true);
+      }
+    }, 500);
+    return () => { cancelled = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto, code, notesKey, form.imageUrl]);
 
   const handleImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

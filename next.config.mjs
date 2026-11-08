@@ -1,3 +1,5 @@
+import { buildCsp, CSP_REPORT_ONLY } from './csp.mjs';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -29,12 +31,24 @@ const nextConfig = {
 };
 // Headers de seguridad en todas las rutas. Antes vivían en vercel.json; aquí valen igual
 // en Vercel y en el servidor propio (Coolify).
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const securityHeaders = [
   { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
   { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+  // En MODO DE PRUEBA: el navegador avisa qué bloquearía pero no bloquea nada. Pasar a
+  // 'Content-Security-Policy' recién después de revisar los avisos (ver csp.mjs).
+  {
+    key: CSP_REPORT_ONLY,
+    value: buildCsp({
+      dev: process.env.NODE_ENV !== 'production',
+      // Supabase propio: lecturas, inicio de sesión y subida de fotos del panel (https) y tiempo real (wss).
+      // Se lee al compilar: si falta NEXT_PUBLIC_SUPABASE_URL al construir, el panel generaría avisos de más.
+      connect: supabaseUrl?.startsWith('https://') ? [supabaseUrl, supabaseUrl.replace('https://', 'wss://')] : [],
+    }),
+  },
 ];
 // Los banners y fotos locales cambian poco: una semana de caché en el navegador.
 nextConfig.headers = async () => [

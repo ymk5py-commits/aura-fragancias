@@ -15,6 +15,7 @@
     "test:product-codes": "node --test scripts/test-product-codes.mjs",
     "test:json-ld": "node --test scripts/test-json-ld.mjs",
     "test:api": "node --test scripts/test-api-hardening.mjs",
+    "test:csp": "node --test scripts/test-csp.mjs",
     "test:labels": "node --test scripts/test-labels.mjs",
     "test:images": "node --test scripts/test-images.mjs",
     "test:artwork": "node --test scripts/test-product-artwork.mjs",

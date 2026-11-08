@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import GiftCardProduct from '../../../components/GiftCardProduct';
 import { SITE } from '../../../lib/site';
 import { GIFT_CARD_IMAGE, GIFT_CARD_MIN } from '../../../lib/giftCards';
+import { safeJsonLd } from '../../../lib/jsonLd';
 
 export const metadata: Metadata = {
   title: 'Gift Card Äura | Regalos desde Gs. 100.000',
@@ -12,5 +13,5 @@ export const metadata: Metadata = {
 
 export default function GiftCardPage() {
   const structuredData = { '@context': 'https://schema.org', '@type': 'Product', name: 'Gift Card Äura de Gs. 100.000', sku: 'GIFT-CARD', image: `${SITE}${GIFT_CARD_IMAGE}`, description: 'Gift Card digital. Monto personalizable desde Gs. 100.000. Vigencia de 60 días desde la confirmación del pago. Entrega y canje por WhatsApp.', brand: { '@type': 'Brand', name: 'Äura' }, offers: { '@type': 'Offer', url: `${SITE}/gift-card`, priceCurrency: 'PYG', price: GIFT_CARD_MIN, availability: 'https://schema.org/InStock' } };
-  return <><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, '\\u003c') }} /><GiftCardProduct /></>;
+  return <><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(structuredData) }} /><GiftCardProduct /></>;
 }

@@ -6,6 +6,7 @@ import MarketingTags from '../components/MarketingTags';
 import CookieConsent from '../components/CookieConsent';
 import { getProducts, getSettings } from '../lib/serverData';
 import { SITE } from '../lib/site';
+import { safeJsonLd } from '../lib/jsonLd';
 
 // Bricolage Grotesque aporta una voz contemporánea y propia sin recurrir al
 // serif editorial genérico. Jost mantiene el cuerpo claro y geométrico.
@@ -101,7 +102,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="es" className={`${bricolage.variable} ${jost.variable}`}>
       <head>
         <link rel="preconnect" href="https://res.cloudinary.com" />
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify([storeJsonLd, webSiteJsonLd]) }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd([storeJsonLd, webSiteJsonLd]) }} />
       </head>
       <body className="bg-aura-ivory text-aura-ink">
         <Providers settings={settings} products={productsData.products} source={productsData.source}>

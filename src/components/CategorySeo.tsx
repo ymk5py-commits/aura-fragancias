@@ -1,5 +1,6 @@
 import { Perfume, Gender } from '../types';
 import { SITE } from '../lib/site';
+import { safeJsonLd } from '../lib/jsonLd';
 
 interface CategorySeoProps {
   gender: Gender;
@@ -46,7 +47,7 @@ export default function CategorySeo({ gender, label, path, intro, products }: Ca
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
       <section className="bg-aura-sand py-11 sm:py-16">
         <div className="section-shell grid gap-6 border-t border-aura-ink/20 pt-6 md:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)] md:gap-16">
           <div>

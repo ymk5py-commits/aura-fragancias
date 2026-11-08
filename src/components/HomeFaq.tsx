@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { safeJsonLd } from '../lib/jsonLd';
 
 const FAQS = [
   {
@@ -41,7 +42,7 @@ const faqJsonLd = {
 export default function HomeFaq() {
   return (
     <section id="faq" aria-labelledby="faq-title" className="py-20 sm:py-28 bg-aura-ivory scroll-mt-24">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(faqJsonLd) }} />
       <div className="container mx-auto px-5 sm:px-6 max-w-3xl">
         <div className="text-center mb-12">
           <span className="text-aura-gold-deep font-semibold tracking-[0.4em] text-[10px] sm:text-[11px] uppercase mb-3 block">

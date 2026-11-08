@@ -9,6 +9,7 @@ import { buildProductDescription } from '../../../../lib/productCopy';
 import { Perfume } from '../../../../types';
 import { productGroup, sizeKey } from '../../../../lib/catalogSeo';
 import { getApprovedReviews, ratingJsonLd } from '../../../../lib/server/reviews';
+import { safeJsonLd } from '../../../../lib/jsonLd';
 
 async function findProduct(code: string) {
   const { products } = await getProducts();
@@ -83,7 +84,7 @@ export default async function ProductoPage({ params, searchParams }: { params: P
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
       <ProductView
         key={`${perfume.code}-${initialSize}`}
         initialSize={initialSize}

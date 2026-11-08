@@ -5,6 +5,7 @@ import { GUIDES } from '../../../../lib/guides';
 import { getVisibleProducts } from '../../../../lib/serverData';
 import { SITE } from '../../../../lib/site';
 import ProductCard from '../../../../components/ProductCard';
+import { safeJsonLd } from '../../../../lib/jsonLd';
 
 export function generateStaticParams() { return GUIDES.map((g) => ({ slug: g.slug })); }
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
@@ -24,7 +25,7 @@ export default async function GuidePage({ params }: { params: Promise<{ slug: st
     { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Inicio', item: SITE }, { '@type': 'ListItem', position: 2, name: 'Guías', item: `${SITE}/guias` }, { '@type': 'ListItem', position: 3, name: guide.title, item: url }] },
   ];
   return <main className="bg-aura-ivory pb-16 pt-32 sm:pt-36">
-    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
     <div className="section-shell">
       <nav aria-label="Ruta de navegación" className="mb-8 text-xs text-aura-cognac"><Link href="/">Inicio</Link> / <Link href="/guias">Guías</Link></nav>
       <article className="mx-auto max-w-3xl">

@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import Wholesale from '../../../components/Wholesale';
 import { SITE } from '../../../lib/site';
+import { safeJsonLd } from '../../../lib/jsonLd';
 
 export const metadata: Metadata = {
   title: 'Perfumes por Mayor en Paraguay — Mayoristas | Äura',
@@ -55,7 +56,7 @@ const breadcrumbJsonLd = {
 export default function MayoristasPage() {
   return (
     <main className="bg-white">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify([faqJsonLd, breadcrumbJsonLd]) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd([faqJsonLd, breadcrumbJsonLd]) }} />
 
       {/* Encabezado */}
       <section className="bg-aura-ink text-white pt-40 pb-16 sm:pt-44 sm:pb-20">

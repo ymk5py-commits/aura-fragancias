@@ -50,6 +50,7 @@ async function as(role, claims, fn) {
 const anon = (fn) => as('anon', { role: 'anon' }, fn);
 const admin = (fn) => as('authenticated', { role: 'authenticated', sub: '00000000-0000-0000-0000-0000000000aa', app_metadata: { aura_role: 'admin' } }, fn);
 const user = (fn) => as('authenticated', { role: 'authenticated', sub: '00000000-0000-0000-0000-0000000000bb', app_metadata: {} }, fn);
+const caja = (fn) => as('authenticated', { role: 'authenticated', sub: '00000000-0000-0000-0000-0000000000cc', app_metadata: { aura_role: 'caja' } }, fn);
 
 /** Una fila tal como la devuelve PostgREST (fechas con microsegundos), lista para editar en el panel. */
 async function saleAsClient(id) {
@@ -76,6 +77,7 @@ before(async () => {
   // Usuario de la web (en producción lo crea 003_usuario_servidor.sql) y la función que cierra sesiones de GoTrue.
   await db.query("do $$ begin create role aura_server login bypassrls; exception when duplicate_object then null; end $$; grant usage on schema public to aura_server");
   await db.query(readFileSync('supabase/migrations/004_cerrar_sesiones.sql', 'utf8'));
+  await db.query(readFileSync('supabase/migrations/005_cuentas_caja.sql', 'utf8'));
   await db.query("insert into public.products (id, code, name, visible) values ('A01','A01','Visible',true), ('H01','H01','Oculto',false)");
   await db.query("insert into public.settings (id, data) values ('site', '{\"price30\":70000}')");
 });
@@ -152,6 +154,22 @@ test('caja: nadie sin rol de admin lee ventas, gastos, costos ni gift cards; el 
   await assert.rejects(admin((c) => c.query('delete from public.sales')), /permission denied/);
   await assert.rejects(anon((c) => insert(c, 'sales', { id: 'anonymous-sale', date: '2026-10-04', channel: 'Web', payment_method: 'Efectivo', status: 'pagada', items: [{ code: 'A' }] })), /permission denied/);
   await db.query("delete from public.sales where id = 'privada'");
+});
+test('cuenta de Caja: lee ventas, gastos y costos; no lee nada más ni escribe directo', async () => {
+  await insert(db, 'sales', { id: 'para-caja', date: '2026-10-04', channel: 'Web', payment_method: 'Efectivo', status: 'pagada', items: [{ code: 'A' }] });
+  for (const table of ['sales', 'expenses', 'sales_config']) await caja((c) => c.query(`select * from public.${table}`)); // no lanza
+  assert.equal((await caja((c) => c.query('select * from public.sales'))).rows.length, 1);
+  for (const table of ['erp_imports', 'gift_cards', 'gift_card_redemptions', 'gift_card_payments', 'orders', 'incidents']) {
+    const result = await caja((c) => c.query(`select * from public.${table}`)).catch((error) => ({ rows: [], denied: error.message }));
+    assert.equal(result.rows.length, 0, `la Caja lee ${table}`);
+  }
+  await assert.rejects(caja((c) => insert(c, 'sales', { id: 'caja-directo', date: '2026-10-04', channel: 'Web', payment_method: 'Efectivo', status: 'pagada', items: [{ code: 'A' }] })), /permission denied/);
+  await assert.rejects(caja((c) => c.query("update public.sales set notes = 'x'")), /permission denied/);
+  await assert.rejects(caja((c) => c.query('delete from public.expenses')), /permission denied/);
+  // Un usuario común con el rol mal escrito no cuenta como Caja.
+  const falso = await as('authenticated', { role: 'authenticated', sub: '00000000-0000-0000-0000-0000000000dd', app_metadata: { aura_role: 'Caja ' } }, (c) => c.query('select * from public.sales'));
+  assert.equal(falso.rows.length, 0);
+  await db.query("delete from public.sales where id = 'para-caja'");
 });
 test('tablas internas de WhatsApp y la cola de pedidos: invisibles para el navegador', async () => {
   for (const table of ['order_events', 'whatsapp_alerts', 'whatsapp_payment_checks', 'whatsapp_alert_budget', 'whatsapp_alert_tests', 'worker_cursors']) {

@@ -29,7 +29,9 @@ const tabHashes: Record<AdminTab, string> = {
 };
 
 const AdminDashboard: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user, role, logout } = useAuth();
+  // Cuenta de Caja: solo la pestaña Caja / ERP. La base y /api/admin tampoco le dejan ver ni hacer lo demás.
+  const cajaOnly = role === 'caja';
   const [showPassword, setShowPassword] = useState(false);
   // Cuenta creada o reiniciada por otro admin: entra con una contraseña temporal y tiene que elegir la suya.
   const [forcedChangeDone, setForcedChangeDone] = useState(false);
@@ -50,14 +52,14 @@ const AdminDashboard: React.FC = () => {
     const readHash = () => {
       const match = (Object.entries(tabHashes) as [AdminTab, string][])
         .find(([, hash]) => hash && `#${hash}` === window.location.hash);
-      const next = match?.[0] ?? 'products';
+      const next = cajaOnly ? 'sales' : match?.[0] ?? 'products';
       prepareTab(next);
       setTab(next);
     };
     readHash();
     window.addEventListener('hashchange', readHash);
     return () => window.removeEventListener('hashchange', readHash);
-  }, []);
+  }, [cajaOnly]);
 
   const goToTab = (next: AdminTab) => {
     prepareTab(next);
@@ -71,10 +73,11 @@ const AdminDashboard: React.FC = () => {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [incidentsLoading, setIncidentsLoading] = useState(true);
   useEffect(() => {
+    if (cajaOnly) { setIncidentsLoading(false); return; }
     let unsub: (() => void) | undefined;
     subscribeIncidents((list) => { setIncidents(list); setIncidentsLoading(false); }).then((u) => { unsub = u; });
     return () => unsub?.();
-  }, []);
+  }, [cajaOnly]);
   const unseen = useMemo(() => incidents.filter((i) => !i.seen), [incidents]);
 
   const notify = (msg: string) => {
@@ -175,7 +178,7 @@ const AdminDashboard: React.FC = () => {
             { key: 'reviews', label: 'Reseñas' },
             { key: 'alertas', label: 'Alertas' },
             { key: 'settings', label: 'Configuración' },
-          ] as const).map((t) => (
+          ] as const).filter((t) => !cajaOnly || t.key === 'sales').map((t) => (
             <button
               key={t.key}
               onClick={() => goToTab(t.key)}
@@ -221,12 +224,12 @@ const AdminDashboard: React.FC = () => {
         {tab === 'alertas' && <AdminAlertas incidents={incidents} loading={incidentsLoading} />}
         {tab === 'settings' && <AdminSettings />}
         {/* Se prepara al acercarse a la pestaña y conserva sus datos y período al volver. */}
-        {salesPrepared && <div hidden={tab !== 'sales'}><AdminSales /></div>}
+        {salesPrepared && <div hidden={tab !== 'sales'}><AdminSales cajaOnly={cajaOnly} /></div>}
         {tab === 'labels' && <AdminLabels />}
         {tab === 'brand' && <AdminBrand onGoToLabels={() => goToTab('labels')} />}
         {tab === 'reviews' && <AdminReviews />}
 
-        {tab === 'products' && (
+        {tab === 'products' && !cajaOnly && (
         <>
         {/* Stats + seed notice */}
         {source === 'local' && (

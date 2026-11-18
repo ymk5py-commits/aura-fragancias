@@ -7,7 +7,7 @@
 
 import type { PoolClient } from 'pg';
 import { ADMIN_OPERATIONS, type AdminOperation } from '../../../../lib/server/adminOps';
-import { AdminAuthError, requireAdmin } from '../../../../lib/server/adminAuth';
+import { AdminAuthError, CAJA_OPERATIONS, requireStaff } from '../../../../lib/server/adminAuth';
 import { transaction } from '../../../../lib/server/db';
 
 export const runtime = 'nodejs';
@@ -21,7 +21,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ op:
   const run = (ADMIN_OPERATIONS as Record<string, (client: PoolClient, input: never) => Promise<unknown>>)[op];
   if (!Object.hasOwn(ADMIN_OPERATIONS, op) || !run) return Response.json({ error: 'Operación desconocida.' }, { status: 404 });
   try {
-    await requireAdmin(request);
+    const staff = await requireStaff(request);
+    if (staff.role !== 'admin' && !CAJA_OPERATIONS.includes(op)) throw new AdminAuthError('Esta cuenta no tiene acceso a esta parte del panel.', 403);
     const text = await request.text();
     if (text.length > MAX_BODY) return Response.json({ error: 'La solicitud es demasiado grande.' }, { status: 413 });
     let input: unknown;

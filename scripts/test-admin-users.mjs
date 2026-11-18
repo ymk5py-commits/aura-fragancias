@@ -79,14 +79,14 @@ const failsWith = (promise, status, text) => assert.rejects(promise, (error) => 
 test('listar: muestra solo las cuentas del panel, ordenadas, sin datos sensibles', async () => {
   const { users: list } = await act({ action: 'list' });
   assert.deepEqual(list.map((u) => u.email), ['otra@aura.test', 'yo@aura.test']);
-  assert.deepEqual({ ...list[0] }, { id: OTHER, email: 'otra@aura.test', name: 'Otra', createdAt: '2026-01-01T00:00:00Z', lastSignInAt: null, mustChangePassword: true });
+  assert.deepEqual({ ...list[0] }, { id: OTHER, email: 'otra@aura.test', name: 'Otra', role: 'admin', createdAt: '2026-01-01T00:00:00Z', lastSignInAt: null, mustChangePassword: true });
   assert.equal(list[1].mustChangePassword, false);
   assert.ok(!JSON.stringify(list).includes('password'));
 });
 
 // ----------------------------------------------------------------------------------- crear
 test('crear: genera una contraseña temporal legible, la deja marcada para cambiar y crea la cuenta como admin confirmada', async () => {
-  const { user, temporaryPassword } = await act({ action: 'create', email: '  Nueva@Aura.TEST ', name: ' Nueva ' });
+  const { user, temporaryPassword } = await act({ action: 'create', email: '  Nueva@Aura.TEST ', name: ' Nueva ', role: 'admin' });
   assert.match(temporaryPassword, /^[A-HJ-NP-Za-km-z2-9]{4}(-[A-HJ-NP-Za-km-z2-9]{4}){3}$/);
   assert.equal(user.email, 'nueva@aura.test'); assert.equal(user.name, 'Nueva'); assert.equal(user.mustChangePassword, true);
   const stored = accounts.get(user.id);
@@ -99,7 +99,7 @@ test('crear: rechaza correos inválidos o repetidos y nombres kilométricos sin 
   for (const email of ['', 'sin-arroba', 'a@b', ' @x.com', `${'a'.repeat(250)}@x.com`]) await failsWith(act({ action: 'create', email }), 400, /correo/);
   await failsWith(act({ action: 'create', email: 'ok@aura.test', name: 'x'.repeat(81) }), 400, /nombre/);
   assert.equal(calls.filter((c) => c.method === 'POST').length, 0);
-  await failsWith(act({ action: 'create', email: 'OTRA@aura.test' }), 409, /Ya existe una cuenta/);
+  await failsWith(act({ action: 'create', email: 'OTRA@aura.test', role: 'caja' }), 409, /Ya existe una cuenta/);
 });
 test('contraseñas temporales: distintas cada vez y con mayúscula, minúscula y número', () => {
   const seen = new Set(Array.from({ length: 200 }, () => users.generateTemporaryPassword()));
@@ -151,6 +151,40 @@ test('quitar: dos administradores que se borran a la vez no dejan el panel sin a
   assert.equal([...accounts.values()].filter((a) => a.app_metadata.aura_role === 'admin').length, 1);
 });
 
+// ----------------------------------------------------------------------------------- cuentas de Caja
+const CAJA = '44444444-4444-4444-8444-444444444444';
+const caja = (extra = {}) => ({ id: CAJA, email: 'caja@aura.test', created_at: '2026-02-01T00:00:00Z', last_sign_in_at: null, app_metadata: { aura_role: 'caja' }, user_metadata: { name: 'Caja' }, ...extra });
+test('crear: hay que elegir el rol; una cuenta de Caja nace con aura_role = caja y contraseña temporal', async () => {
+  for (const role of [undefined, '', 'Admin', 'root', 'caja ', null, 7]) await failsWith(act({ action: 'create', email: 'sin-rol@aura.test', role }), 400, /administradora o solo Caja/);
+  assert.ok(!calls.some((c) => c.method === 'POST'), 'un rol inválido no llega a GoTrue');
+  const { user, temporaryPassword } = await act({ action: 'create', email: 'caja2@aura.test', role: 'caja' });
+  assert.equal(user.role, 'caja'); assert.equal(user.mustChangePassword, true);
+  assert.equal(accounts.get(user.id).app_metadata.aura_role, 'caja');
+  assert.equal(accounts.get(user.id).password, temporaryPassword);
+});
+test('listar: las administradoras van primero y después las cuentas de Caja, con su rol', async () => {
+  accounts.set(CAJA, caja());
+  accounts.set('55555555-5555-4555-8555-555555555551', caja({ id: '55555555-5555-4555-8555-555555555551', email: 'a-caja@aura.test' }));
+  const { users: list } = await act({ action: 'list' });
+  assert.deepEqual(list.map((u) => [u.email, u.role]), [['otra@aura.test', 'admin'], ['yo@aura.test', 'admin'], ['a-caja@aura.test', 'caja'], ['caja@aura.test', 'caja']]);
+  assert.ok(!list.some((u) => u.email === 'cliente@aura.test'), 'una cuenta sin rol no es del panel');
+});
+test('una administradora puede dar contraseña nueva y quitar a una cuenta de Caja', async () => {
+  accounts.set(CAJA, caja({ user_metadata: {} }));
+  const reset = await act({ action: 'reset-password', id: CAJA });
+  assert.equal(reset.user.role, 'caja'); assert.equal(accounts.get(CAJA).user_metadata.must_change_password, true);
+  assert.deepEqual(revoked, [CAJA]);
+  assert.deepEqual(await act({ action: 'delete', id: CAJA }), { deleted: true });
+  assert.ok(!accounts.has(CAJA));
+});
+test('una cuenta de Caja no gestiona cuentas: ni lista, ni crea, ni quita', async () => {
+  accounts.set(CAJA, caja());
+  for (const input of [{ action: 'list' }, { action: 'create', email: 'x@aura.test', role: 'admin' }, { action: 'reset-password', id: ME }, { action: 'delete', id: OTHER }]) {
+    await failsWith(act(input, { id: CAJA, email: 'caja@aura.test' }), 403, /ya no tiene acceso/);
+  }
+  assert.ok(!calls.some((c) => c.method !== 'GET'), 'no se tocó ninguna cuenta');
+});
+
 // ----------------------------------------------------------------------------------- quién llama
 test('quien llama tiene que seguir siendo admin activo: cuenta borrada, bloqueada o sin rol se rechazan', async () => {
   await failsWith(act({ action: 'list' }, { id: STRANGER }), 403, /ya no tiene acceso/);
@@ -190,12 +224,17 @@ test('ruta: sin sesión 401, con sesión de otro rol 403, token falso 401', asyn
   assert.equal((await post({ action: 'list' }, await token({}, 'otro-secreto-distinto-0123456789abcdef'))).status, 401);
   assert.equal(calls.length, 0, 'ni siquiera consulta a GoTrue');
 });
+test('ruta: una cuenta de Caja recibe 403 antes de que se consulte nada', async () => {
+  const bearer = await token({ app_metadata: { aura_role: 'caja' } });
+  for (const body of [{ action: 'list' }, { action: 'create', email: 'x@aura.test', role: 'admin' }]) assert.equal((await post(body, bearer)).status, 403);
+  assert.equal(calls.length, 0);
+});
 test('ruta: un admin lista y crea; las respuestas con contraseñas nunca se guardan en caché', async () => {
   const bearer = await token();
   const listed = await post({ action: 'list' }, bearer);
   assert.equal(listed.status, 200); assert.equal(listed.headers.get('cache-control'), 'no-store');
   assert.equal((await listed.json()).result.users.length, 2);
-  const created = await post({ action: 'create', email: 'nuevo@aura.test' }, bearer);
+  const created = await post({ action: 'create', email: 'nuevo@aura.test', role: 'caja' }, bearer);
   assert.equal(created.status, 200); assert.equal(created.headers.get('cache-control'), 'no-store');
   assert.match((await created.json()).result.temporaryPassword, /^\S{4}(-\S{4}){3}$/);
 });

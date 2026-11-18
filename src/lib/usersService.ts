@@ -13,8 +13,10 @@ export async function listUsers(): Promise<PanelUser[]> {
   return (await adminCall<{ users: PanelUser[] }>('users', { action: 'list' })).users;
 }
 
-export const createUser = (email: string, name: string) =>
-  adminCall<TemporaryPassword>('users', { action: 'create', email, name });
+export type { PanelRole } from './server/adminUsers';
+
+export const createUser = (email: string, name: string, role: 'admin' | 'caja') =>
+  adminCall<TemporaryPassword>('users', { action: 'create', email, name, role });
 
 export const resetUserPassword = (id: string) =>
   adminCall<TemporaryPassword & { sessionsClosed: boolean }>('users', { action: 'reset-password', id });

@@ -4,9 +4,14 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import type { User } from '@supabase/supabase-js';
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
+import { panelRole, type PanelRole } from '../lib/panelAuth';
+
+export { panelRole, type PanelRole };
 
 interface AuthContextValue {
   user: User | null;
+  /** Qué parte del panel le toca a la cuenta conectada (null = no entró). */
+  role: PanelRole | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -15,6 +20,7 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue>({
   user: null,
+  role: null,
   loading: true,
   login: async () => {},
   logout: async () => {},
@@ -47,13 +53,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const sb = await getSupabase();
       if (cancelled) return;
       const { data } = sb.auth.onAuthStateChange((_event, session) => {
-        setUser(isAdminUser(session?.user) ? session!.user : null);
+        setUser(panelRole(session?.user) ? session!.user : null);
         setLoading(false);
       });
       unsub = () => data.subscription.unsubscribe();
       const { data: current } = await sb.auth.getSession();
       if (!cancelled) {
-        setUser(isAdminUser(current.session?.user) ? current.session!.user : null);
+        setUser(panelRole(current.session?.user) ? current.session!.user : null);
         setLoading(false);
       }
     })().catch(() => setLoading(false));
@@ -68,7 +74,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const sb = await getSupabase();
     const { data, error } = await sb.auth.signInWithPassword({ email, password });
     if (error) throw Object.assign(new Error(error.message), { code: error.code || error.name });
-    if (!isAdminUser(data.user)) {
+    if (!panelRole(data.user)) {
       await sb.auth.signOut();
       throw Object.assign(new Error('Esta cuenta no tiene acceso al panel.'), { code: 'not_admin' });
     }
@@ -92,7 +98,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, changePassword }}>
+    <AuthContext.Provider value={{ user, role: panelRole(user), loading, login, logout, changePassword }}>
       {children}
     </AuthContext.Provider>
   );

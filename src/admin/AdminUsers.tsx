@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, KeyRound, Loader2, Trash2, UserPlus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { createUser, deleteUser, listUsers, resetUserPassword, type PanelUser } from '../lib/usersService';
+import { createUser, deleteUser, listUsers, resetUserPassword, type PanelRole, type PanelUser } from '../lib/usersService';
 
 const inputCls = 'w-full border border-zinc-200 px-3 py-2.5 text-sm focus:outline-none focus:border-aura-ink transition-colors';
 const labelCls = 'text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500 mb-1.5 block';
@@ -23,6 +23,7 @@ const AdminUsers: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
+  const [role, setRole] = useState<PanelRole>('caja');
 
   const refresh = useCallback(async () => {
     try {
@@ -50,7 +51,7 @@ const AdminUsers: React.FC = () => {
   const create = (e: React.FormEvent) => {
     e.preventDefault();
     void run('create', async () => {
-      const result = await createUser(email, name);
+      const result = await createUser(email, name, role);
       setSecret({ email: result.user.email, password: result.temporaryPassword, kind: 'created', sessionsClosed: true });
       setCopied(false);
       setEmail('');
@@ -90,7 +91,8 @@ const AdminUsers: React.FC = () => {
       <div className="bg-white border border-zinc-100 p-5 sm:p-6">
         <h3 className="text-sm font-bold uppercase tracking-[0.15em] text-aura-gold-deep mb-2">Usuarios con acceso al panel</h3>
         <p className="text-[12px] text-zinc-500 mb-5 leading-relaxed">
-          Todos los usuarios del panel tienen los mismos permisos. Al crear una cuenta o darle una contraseña nueva, el sistema genera una temporal que se muestra una sola vez; quien la reciba elige la propia al entrar.
+          Las administradoras ven todo el panel. Las cuentas de <strong className="text-zinc-700">Solo Caja</strong> entran únicamente a Caja / ERP: ven el resumen y cargan ventas y gastos; no cambian costos, no importan historial y no ven pedidos, productos, Gift Cards ni configuración.
+          Al crear una cuenta o darle una contraseña nueva, el sistema genera una temporal que se muestra una sola vez; quien la reciba elige la propia al entrar.
         </p>
 
         {secret && (
@@ -123,6 +125,7 @@ const AdminUsers: React.FC = () => {
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-aura-ink truncate">
                       {u.name || u.email}{mine && <span className="ml-2 text-[10px] uppercase tracking-[0.15em] text-aura-gold-deep">Tu cuenta</span>}
+                      <span className="ml-2 bg-zinc-100 text-zinc-600 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em]">{u.role === 'admin' ? 'Administradora' : 'Solo Caja'}</span>
                     </p>
                     {u.name && <p className="text-[12px] text-zinc-500 truncate">{u.email}</p>}
                     <p className="text-[11px] text-zinc-400 mt-0.5">
@@ -159,6 +162,15 @@ const AdminUsers: React.FC = () => {
             <input maxLength={80} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} className={inputCls} placeholder="Yohana" />
           </label>
         </div>
+        <fieldset className="space-y-2">
+          <legend className={labelCls}>Qué puede hacer</legend>
+          {([['caja', 'Solo Caja / ERP', 'Resumen, ventas y gastos.'], ['admin', 'Administradora', 'Todo el panel: productos, precios, pedidos, costos y usuarios.']] as const).map(([value, title, hint]) => (
+            <label key={value} className="flex items-start gap-3 cursor-pointer">
+              <input type="radio" name="panel-role" value={value} checked={role === value} onChange={() => setRole(value)} className="mt-1" />
+              <span className="text-sm text-aura-ink">{title}<span className="block text-[12px] text-zinc-500">{hint}</span></span>
+            </label>
+          ))}
+        </fieldset>
         <button disabled={Boolean(busy) || !email} className="inline-flex items-center gap-2 bg-aura-ink text-white px-6 py-3 text-[11px] font-bold uppercase tracking-[0.2em] hover:bg-aura-gold transition-colors disabled:opacity-50">
           {busy === 'create' ? <Loader2 size={15} className="animate-spin" /> : <UserPlus size={15} />} Crear usuario
         </button>

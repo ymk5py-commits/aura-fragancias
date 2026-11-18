@@ -1,6 +1,7 @@
 // Gestión de las cuentas del panel (crear, contraseña nueva, quitar acceso) con la API de administración de GoTrue.
 // Solo corre en el servidor: la clave de servicio (SUPABASE_SERVICE_ROLE_KEY) nunca llega al navegador.
-// Una cuenta es del panel cuando su app_metadata tiene aura_role = 'admin' (el usuario no puede editarlo).
+// Una cuenta es del panel cuando su app_metadata tiene aura_role = 'admin' (administradora: todo el panel) o
+// 'caja' (solo Caja / ERP: ventas y gastos). El usuario no puede editarlo: solo el servidor con la clave de servicio.
 import { randomInt } from 'node:crypto';
 import { transaction } from './db';
 
@@ -10,10 +11,14 @@ export class AdminUsersError extends Error {
   }
 }
 
+export type PanelRole = 'admin' | 'caja';
+
 export interface PanelUser {
   id: string;
   email: string;
   name: string;
+  /** 'admin' ve todo el panel; 'caja' solo Caja / ERP (ver adminAuth.CAJA_OPERATIONS). */
+  role: PanelRole;
   createdAt: string;
   lastSignInAt: string | null;
   /** Tiene una contraseña temporal: tiene que elegir otra al entrar. */
@@ -74,7 +79,11 @@ async function gotrue<T>(path: string, method = 'GET', body?: unknown): Promise<
   return data as T;
 }
 
-const isPanelUser = (user: GoTrueUser) => user.app_metadata?.aura_role === 'admin';
+const roleOf = (user: GoTrueUser): PanelRole | null => {
+  const role = user.app_metadata?.aura_role;
+  return role === 'admin' || role === 'caja' ? role : null;
+};
+const isPanelUser = (user: GoTrueUser) => roleOf(user) !== null;
 const isBanned = (user: GoTrueUser) => Boolean(user.banned_until && Date.parse(user.banned_until) > Date.now());
 
 function toPanelUser(user: GoTrueUser): PanelUser {
@@ -83,6 +92,7 @@ function toPanelUser(user: GoTrueUser): PanelUser {
     id: user.id,
     email: user.email ?? '',
     name: typeof name === 'string' ? name : '',
+    role: roleOf(user) ?? 'caja',
     createdAt: user.created_at,
     lastSignInAt: user.last_sign_in_at ?? null,
     mustChangePassword: user.user_metadata?.must_change_password === true,
@@ -98,10 +108,11 @@ async function findUser(id: string): Promise<GoTrueUser | null> {
   }
 }
 
-/** Todas las cuentas del panel, ordenadas por correo (hay unas pocas; la API entrega hasta 200). */
+/** Todas las cuentas del panel: administradoras primero, después Caja, cada grupo por correo (hay unas pocas; la API entrega hasta 200). */
 export async function listPanelUsers(): Promise<PanelUser[]> {
   const data = await gotrue<{ users: GoTrueUser[] }>('/admin/users?per_page=200');
-  return data.users.filter(isPanelUser).map(toPanelUser).sort((a, b) => a.email.localeCompare(b.email));
+  const rank = (user: PanelUser) => (user.role === 'admin' ? 0 : 1);
+  return data.users.filter(isPanelUser).map(toPanelUser).sort((a, b) => rank(a) - rank(b) || a.email.localeCompare(b.email));
 }
 
 /** Contraseña temporal legible para dictar o pegar: 4 bloques de 4 sin caracteres ambiguos (0/O, 1/l/I). */
@@ -123,15 +134,18 @@ async function createPanelUser(actor: { id: string; email?: string }, input: Rec
   const name = String(input.name ?? '').trim();
   if (!EMAIL.test(email) || email.length > 254) throw new AdminUsersError('Escribí un correo válido.', 400);
   if (name.length > 80) throw new AdminUsersError('El nombre es demasiado largo (máximo 80 caracteres).', 400);
+  // Sin valor por defecto: dar acceso total por olvido de un campo sería peor que un error.
+  const role = input.role;
+  if (role !== 'admin' && role !== 'caja') throw new AdminUsersError('Elegí qué puede hacer la cuenta: administradora o solo Caja.', 400);
   const temporaryPassword = generateTemporaryPassword();
   const created = await gotrue<GoTrueUser>('/admin/users', 'POST', {
     email,
     password: temporaryPassword,
     email_confirm: true,
-    app_metadata: { aura_role: 'admin' },
+    app_metadata: { aura_role: role },
     user_metadata: { ...(name ? { name } : {}), must_change_password: true },
   });
-  audit(actor, 'create', email);
+  audit(actor, `create:${role}`, email);
   return { user: toPanelUser(created), temporaryPassword };
 }
 
@@ -187,7 +201,8 @@ export async function runUsersAction(actor: { id: string; email?: string }, inpu
   // El token del admin vale hasta que vence: acá se confirma que la cuenta sigue existiendo y activa.
   if (!UUID.test(actor.id)) throw new AdminUsersError('Tu cuenta ya no tiene acceso al panel.', 403);
   const caller = await findUser(actor.id);
-  if (!caller || !isPanelUser(caller) || isBanned(caller)) throw new AdminUsersError('Tu cuenta ya no tiene acceso al panel.', 403);
+  // Solo las administradoras gestionan cuentas: una cuenta de Caja nunca llega acá (requireAdmin), y si llegara se rechaza.
+  if (!caller || roleOf(caller) !== 'admin' || isBanned(caller)) throw new AdminUsersError('Tu cuenta ya no tiene acceso al panel.', 403);
   switch (input.action) {
     case 'list': return { users: await listPanelUsers() };
     case 'create': return createPanelUser(actor, input);

@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { Loader2, Plus, Trash2, X } from 'lucide-react';
 import type { Perfume } from '../types';
-import { MAX_SALE_SIZES, PAYMENT_METHODS, SALE_CHANNELS, SALE_SIZES, changeSaleSize, isSaleSize, saleLineId, saleTotals, sortSizes, validateSale, type Sale, type SaleItem, type SaleSize } from '../lib/sales';
+import { FIXED_SIZES, MAX_SALE_SIZES, PAYMENT_METHODS, SALE_CHANNELS, SALE_SIZES, TESTER_SIZE, changeSaleSize, isSaleSize, saleLineId, saleTotals, sortSizes, validateSale, type Sale, type SaleItem, type SaleSize } from '../lib/sales';
 import { EXPENSE_TYPES, INITIAL_RECIPE, emptyPackaging, packagingMissing, recipeCost, recipeSizes, validateExpense, type CostRecipe, type Expense } from '../lib/erp';
 
 export const money = (n: number | null) => n == null ? 'Por completar' : `Gs. ${n.toLocaleString('es-PY')}`;
@@ -191,10 +191,12 @@ export function CostForm({ initial = INITIAL_RECIPE, onSave }: { initial?: CostR
     <div className="grid sm:grid-cols-3 gap-4">{sizes.map((size) => {
       const cost = recipeCost(recipe, size);
       const custom = !(SALE_SIZES as readonly string[]).includes(size);
+      const tester = size === TESTER_SIZE;
+      const removable = !FIXED_SIZES.includes(size);
       return <section key={size} className="bg-white border border-zinc-200 rounded-xl p-5 space-y-4">
-        <div className="flex justify-between items-center gap-2"><h4 className="text-xl font-luxury">{size}</h4><span className="flex items-center gap-2"><span className="text-sm font-bold text-aura-gold-deep">{money(cost.total)}</span>{custom && <button type="button" aria-label={`Quitar ${size}`} onClick={() => removeSize(size)} className="p-1 text-zinc-400 hover:text-red-600"><Trash2 size={16} /></button>}</span></div>
-        <p className="text-[11px] text-zinc-500">Esencia {cost.essence.toLocaleString('es-PY')} gr · fijador {cost.fixative.toLocaleString('es-PY')} gr · alcohol {cost.alcohol.toLocaleString('es-PY')} ml</p>
-        {packagingMissing(recipe, size) && <p role="note" className="rounded-lg bg-amber-50 p-2.5 text-[11px] text-amber-800">Falta cargar el packaging: por ahora el costo incluye solo el líquido.</p>}
+        <div className="flex justify-between items-center gap-2"><h4 className="text-xl font-luxury">{size}</h4><span className="flex items-center gap-2"><span className="text-sm font-bold text-aura-gold-deep">{money(cost.total)}</span>{removable && <button type="button" aria-label={`Quitar ${size}`} onClick={() => removeSize(size)} className="p-1 text-zinc-400 hover:text-red-600"><Trash2 size={16} /></button>}</span></div>
+        {tester ? <p className="text-[11px] text-zinc-500">Costo fijo por unidad: cargalo en los campos de abajo (por defecto, 2.500 en Varios).</p> : <p className="text-[11px] text-zinc-500">Esencia {cost.essence.toLocaleString('es-PY')} gr · fijador {cost.fixative.toLocaleString('es-PY')} gr · alcohol {cost.alcohol.toLocaleString('es-PY')} ml</p>}
+        {!tester && packagingMissing(recipe, size) && <p role="note" className="rounded-lg bg-amber-50 p-2.5 text-[11px] text-amber-800">Falta cargar el packaging: por ahora el costo incluye solo el líquido.</p>}
         {([['bottle', 'Frasco'], ['box', 'Caja'], ['bag', 'Bolsa'], ['label', 'Etiqueta'], ['largeLabel', 'Etiqueta grande'], ['other', 'Varios']] as const).map(([key, label]) => <Field key={key} label={`${label} (Gs.)`}><MoneyInput label={`${label} ${size}`} value={recipe.packaging[size][key]} onChange={(n) => patch({ packaging: { ...recipe.packaging, [size]: { ...recipe.packaging[size], [key]: n } } })} /></Field>)}
         {custom && <Field label="Precio de venta sugerido (Gs.)" hint="Es el precio que propone Caja al elegir esta presentación; lo podés cambiar en cada venta."><MoneyInput label={`Precio sugerido ${size}`} value={recipe.prices?.[size] ?? 0} onChange={(n) => patch({ prices: { ...recipe.prices, [size]: n as number } })} /></Field>}
         <div className="border-t border-zinc-200 pt-3 flex justify-between text-xs text-zinc-500"><span>Líquido: {money(cost.liquid)}</span><span>Packaging: {money(cost.packaging)}</span></div>

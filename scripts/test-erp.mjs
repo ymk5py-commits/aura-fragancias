@@ -102,7 +102,7 @@ const withSize = (size, pack = { bottle: 9000, box: 2500, bag: 3500, label: 500,
 test('a size created in Costos is sold in Caja: valid sale, sorted list and exact recipe cost', () => {
   const recipe = withSize('100 ML', undefined, 200000);
   assert.equal(erp.validateRecipe(recipe), null);
-  assert.deepEqual([...erp.recipeSizes(recipe)], ['10 ML', '30 ML', '50 ML', '100 ML']);
+  assert.deepEqual([...erp.recipeSizes(recipe)], ['TESTER', '10 ML', '30 ML', '50 ML', '100 ML']);
   const cost = erp.recipeCost(recipe, '100 ML');
   assert.equal(cost.liquid, 18660); assert.equal(cost.packaging, 16500); assert.equal(cost.total, 35160);
   assert.equal(sales.validateSale({ ...sale, items: [{ ...sale.items[0], size: '100 ML', unitCost: cost.total }] }), null);
@@ -152,4 +152,31 @@ test('web orders use the configured cost of their size and still reject unknown 
   assert.equal(sales.orderToSale(order, sales.INITIAL_COSTS).items[0].size, '30 ML');
   assert.throws(() => sales.orderToSale({ ...order, items: [{ ...order.items[0], size: '100ml' }] }, sales.INITIAL_COSTS), /no reconocida/);
   assert.equal(sales.orderToSale({ ...order, items: [{ ...order.items[0], size: '100ml' }] }, { ...sales.INITIAL_COSTS, '100 ML': 35160 }).items[0].unitCost, 35160);
+});
+
+// ---- Tester: presentación fija de Caja, sin cálculo por mililitro ----
+test('tester is a fixed Caja size: sells at 6.000 with a 2.500 cost, sorts first and cannot be removed', () => {
+  assert.equal(sales.isSaleSize('TESTER'), true);
+  for (const size of ['tester', 'Tester', 'TESTER ML']) assert.equal(sales.isSaleSize(size), false, size);
+  assert.equal(sales.INITIAL_COSTS.TESTER, 2500);
+  assert.equal(erp.INITIAL_RECIPE.prices.TESTER, 6000);
+  const cost = erp.recipeCost(erp.INITIAL_RECIPE, 'TESTER');
+  assert.equal(cost.liquid, 0); assert.equal(cost.packaging, 2500); assert.equal(cost.total, 2500);
+  assert.deepEqual([...erp.recipeSizes(erp.INITIAL_RECIPE)], ['TESTER', '10 ML', '30 ML', '50 ML']);
+  const item = sales.changeSaleSize(sale.items[0], 'TESTER', sales.INITIAL_COSTS, { ...erp.INITIAL_RECIPE.prices, '10 ML': 30000 });
+  assert.equal(item.unitPrice, 6000); assert.equal(item.unitCost, 2500);
+  const testerSale = { ...sale, items: [item], discount: 0 };
+  assert.equal(sales.validateSale({ ...testerSale, collected: sales.saleTotals(testerSale).total }), null);
+  const { TESTER: _gone, ...withoutTester } = erp.INITIAL_RECIPE.packaging;
+  assert.match(erp.validateRecipe({ ...erp.INITIAL_RECIPE, packaging: withoutTester }), /no se pueden quitar/);
+  assert.equal(erp.validateRecipe(erp.INITIAL_RECIPE), null);
+});
+test('a recipe saved before the tester gets it with its initial cost and price, keeping the saved values', () => {
+  const { TESTER: _gone, ...packaging } = erp.INITIAL_RECIPE.packaging;
+  const old = { ...erp.INITIAL_RECIPE, packaging, prices: { '100 ML': 200000 } };
+  const filled = erp.withFixedSizes(old);
+  assert.equal(erp.recipeCost(filled, 'TESTER').total, 2500);
+  assert.deepEqual({ ...filled.prices }, { TESTER: 6000, '100 ML': 200000 });
+  const edited = { ...erp.INITIAL_RECIPE, packaging: { ...erp.INITIAL_RECIPE.packaging, TESTER: { ...erp.INITIAL_RECIPE.packaging.TESTER, other: 3000 } } };
+  assert.equal(erp.withFixedSizes(edited), edited);
 });

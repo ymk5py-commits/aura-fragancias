@@ -3,7 +3,7 @@ import { getSupabase, toError, watch } from './supabase';
 import { expenseFromRow, saleFromRow, type Row } from './supabaseMap';
 import type { Order } from '../types';
 import { INITIAL_COSTS, validateSale, type Sale, type SaleSize } from './sales';
-import { INITIAL_RECIPE, validateRecipe, validateExpense, type CostRecipe, type Expense } from './erp';
+import { INITIAL_RECIPE, validateRecipe, withFixedSizes, validateExpense, type CostRecipe, type Expense } from './erp';
 import type { ImportRow } from './erpImport';
 
 export async function loadImportSnapshot() {
@@ -55,7 +55,7 @@ export async function subscribeSaleConfiguration(
     (sb) => sb.from('sales_config').select('costs,recipe').eq('id', 'costs').maybeSingle(),
     (row) => callback({
       costs: { ...INITIAL_COSTS, ...((row?.costs as Partial<Record<SaleSize, number>>) || {}) },
-      recipe: (row?.recipe as CostRecipe) || INITIAL_RECIPE,
+      recipe: withFixedSizes((row?.recipe as CostRecipe) || INITIAL_RECIPE),
     }),
     onError,
   );

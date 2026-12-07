@@ -2,19 +2,24 @@ import type { Order } from '../types';
 
 /** Presentaciones que vende la tienda: siempre existen en Caja y no se pueden quitar. */
 export const SALE_SIZES = ['10 ML', '30 ML', '50 ML'] as const;
-/** Texto «<ml> ML». Las presentaciones extra (100 ML, etc.) se crean en Costos y viven en la receta de costos. */
+/** Tester: presentación fija de Caja (no se vende en la tienda). Su costo es el packaging cargado en Costos, sin cálculo por mililitro. */
+export const TESTER_SIZE = 'TESTER';
+/** Presentaciones de Caja que no se pueden quitar. */
+export const FIXED_SIZES: readonly string[] = [TESTER_SIZE, ...SALE_SIZES];
+/** Texto «<ml> ML» o TESTER. Las presentaciones extra (100 ML, etc.) se crean en Costos y viven en la receta de costos. */
 export type SaleSize = string;
 export const MAX_SALE_SIZES = 12;
 const SIZE_PATTERN = /^[1-9]\d{0,3} ML$/;
-export const isSaleSize = (value: unknown): value is SaleSize => typeof value === 'string' && SIZE_PATTERN.test(value);
-export const sizeMl = (size: SaleSize) => parseInt(size, 10);
+export const isSaleSize = (value: unknown): value is SaleSize => typeof value === 'string' && (value === TESTER_SIZE || SIZE_PATTERN.test(value));
+/** Mililitros de la presentación; el tester cuenta como 0 (va primero en las listas y no lleva líquido calculado). */
+export const sizeMl = (size: SaleSize) => size === TESTER_SIZE ? 0 : parseInt(size, 10);
 export const sortSizes = (sizes: Iterable<SaleSize>): SaleSize[] => [...new Set(sizes)].sort((a, b) => sizeMl(a) - sizeMl(b));
 export type SaleStatus = 'pagada' | 'pendiente' | 'anulada';
 export type SaleChannel = 'Mostrador' | 'WhatsApp' | 'Instagram' | 'Web' | 'Mayorista' | 'Otro';
 export const SALE_CHANNELS: SaleChannel[] = ['Mostrador', 'WhatsApp', 'Instagram', 'Web', 'Mayorista', 'Otro'];
 export const PAYMENT_METHODS = ['Efectivo', 'Transferencia', 'QR', 'Tarjeta', 'Otro'];
 // Valores actuales leídos en COSTOS de AURA CAJA (no los costos históricos).
-export const INITIAL_COSTS: Record<SaleSize, number> = { '10 ML': 8766, '30 ML': 17398, '50 ML': 23987 };
+export const INITIAL_COSTS: Record<SaleSize, number> = { [TESTER_SIZE]: 2500, '10 ML': 8766, '30 ML': 17398, '50 ML': 23987 };
 
 export interface SaleItem {
   lineId?: string;

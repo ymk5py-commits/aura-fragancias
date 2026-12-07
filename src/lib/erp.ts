@@ -1,4 +1,4 @@
-import { MAX_SALE_SIZES, PAYMENT_METHODS, SALE_SIZES, csvCell, isSaleSize, saleTotals, sortSizes, type Sale, type SaleSize } from './sales';
+import { FIXED_SIZES, MAX_SALE_SIZES, PAYMENT_METHODS, TESTER_SIZE, csvCell, isSaleSize, saleTotals, sizeMl, sortSizes, type Sale, type SaleSize } from './sales';
 
 export const EXPENSE_TYPES = ['Operativo', 'Mercadería', 'Inversión', 'Retiro'] as const;
 export type ExpenseType = typeof EXPENSE_TYPES[number];
@@ -33,11 +33,23 @@ export interface CostRecipe {
 export const INITIAL_RECIPE: CostRecipe = {
   essencePercent: 30, fixativePercent: 5, essenceRate: 550, fixativeRate: 120, alcoholRate: 24,
   packaging: {
+    [TESTER_SIZE]: { bottle: 0, box: 0, bag: 0, label: 0, largeLabel: 0, other: 2500 },
     '10 ML': { bottle: 5500, box: 0, bag: 1200, label: 0, largeLabel: 0, other: 200 },
     '30 ML': { bottle: 6400, box: 1900, bag: 2500, label: 400, largeLabel: 0, other: 600 },
     '50 ML': { bottle: 8500, box: 1900, bag: 3000, label: 400, largeLabel: 857, other: 0 },
   },
+  prices: { [TESTER_SIZE]: 6000 },
 };
+
+/** Las recetas guardadas antes del tester no lo traen: se completa con su costo y precio iniciales. */
+export function withFixedSizes(recipe: CostRecipe): CostRecipe {
+  if (recipe.packaging?.[TESTER_SIZE]) return recipe;
+  return {
+    ...recipe,
+    packaging: { [TESTER_SIZE]: INITIAL_RECIPE.packaging[TESTER_SIZE], ...recipe.packaging },
+    prices: { [TESTER_SIZE]: INITIAL_RECIPE.prices![TESTER_SIZE], ...recipe.prices },
+  };
+}
 
 export const emptyPackaging = (): PackagingCosts => ({ bottle: 0, box: 0, bag: 0, label: 0, largeLabel: 0, other: 0 });
 export const recipeSizes = (recipe: Pick<CostRecipe, 'packaging'>): SaleSize[] => sortSizes(Object.keys(recipe.packaging));
@@ -47,7 +59,7 @@ export const packagingMissing = (recipe: Pick<CostRecipe, 'packaging'>, size: Sa
 
 export function recipeCost(recipe: CostRecipe, size: SaleSize) {
   if (!recipe.packaging[size]) throw new Error(`No hay costos cargados para ${size}.`);
-  const ml = parseInt(size);
+  const ml = sizeMl(size);
   const essence = ml * recipe.essencePercent / 100;
   const fixative = ml * recipe.fixativePercent / 100;
   const alcohol = ml - essence - fixative;
@@ -60,7 +72,7 @@ export function validateRecipe(recipe: CostRecipe) {
   if (!recipe || typeof recipe !== 'object' || !recipe.packaging || typeof recipe.packaging !== 'object') return 'Revisá los costos y porcentajes.';
   const sizes = Object.keys(recipe.packaging);
   if (!sizes.every(isSaleSize)) return 'Una presentación tiene un nombre inválido. Usá solo mililitros enteros, por ejemplo 100 ML.';
-  if (!SALE_SIZES.every((size) => sizes.includes(size))) return 'Las presentaciones de la tienda (10, 30 y 50 ML) no se pueden quitar.';
+  if (!FIXED_SIZES.every((size) => sizes.includes(size))) return 'El tester y las presentaciones de la tienda (10, 30 y 50 ML) no se pueden quitar.';
   if (sizes.length > MAX_SALE_SIZES) return `Podés tener hasta ${MAX_SALE_SIZES} presentaciones.`;
   const packs = Object.values(recipe.packaging);
   if (!packs.every((pack) => pack && typeof pack === 'object' && PACKAGING_KEYS.every((key) => key in pack))) return 'Revisá los costos y porcentajes.';

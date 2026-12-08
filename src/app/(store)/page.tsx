@@ -11,6 +11,8 @@ import InspirationsMarquee from '../../components/InspirationsMarquee';
 import AsciiEditorial from '../../components/AsciiEditorial';
 import Link from 'next/link';
 import GuideLinks from '../../components/GuideLinks';
+import WindowGrid from '../../components/WindowGrid';
+import { productArtworkUrl } from '../../lib/productArtwork';
 import { ReviewCard } from '../../components/Reviews';
 import { getApprovedReviews } from '../../lib/server/reviews';
 import { ArrowRight } from 'lucide-react';
@@ -27,6 +29,12 @@ export default async function HomePage() {
     .sort((a, b) => b.score - a.score)
     .slice(0, TOP_SELLERS_COUNT)
     .map((x) => x.p);
+  // Galería: primero las novedades y después el resto del catálogo que no está en Top Ventas, seis en total.
+  const shown = new Set(bestSellers.map((p) => p.code));
+  const gallery = [...products.filter((p) => p.badge === 'New'), ...products]
+    .filter((p, i, list) => !shown.has(p.code) && list.findIndex((q) => q.code === p.code) === i)
+    .slice(0, 6)
+    .map((p) => ({ src: productArtworkUrl(p), alt: `${p.name}, inspiración ${p.inspiration}`, title: `${p.name} · ${p.inspiration}`, href: `/producto/${p.code}` }));
 
   return (
     <main>
@@ -70,6 +78,26 @@ export default async function HomePage() {
           </div>
         </div>
       </section>
+
+      {gallery.length >= 3 && (
+        <section className="bg-aura-ink py-16 text-aura-ivory sm:py-28" aria-labelledby="home-gallery">
+          <div className="section-shell">
+            <div className="mb-12 grid gap-6 sm:mb-20 md:grid-cols-[1fr_auto] md:items-end">
+              <div>
+                <span className="eyebrow mb-4" style={{ color: "var(--color-aura-gold)" }}>Para descubrir</span>
+                <h2 id="home-gallery" className="max-w-3xl text-[clamp(2.1rem,6vw,5rem)] font-luxury font-semibold leading-[0.95] tracking-[-0.045em]">
+                  Más allá de los <span className="text-aura-gold">favoritos.</span>
+                </h2>
+              </div>
+              <Link href="/buscar" className="group inline-flex min-h-11 items-center gap-2 border-b border-aura-ivory/30 text-[10px] font-bold uppercase tracking-[0.16em] transition-colors hover:border-aura-gold hover:text-aura-gold">
+                Ver todo el catálogo
+                <ArrowRight size={14} className="transition-transform group-hover:translate-x-1" />
+              </Link>
+            </div>
+            <WindowGrid items={gallery} />
+          </div>
+        </section>
+      )}
 
       {publicReviews.length > 0 && <section className="bg-aura-sand py-12 sm:py-20" aria-labelledby="home-reviews"><div className="section-shell"><span className="eyebrow mb-4">Experiencias de nuestros clientes</span><h2 id="home-reviews" className="mb-8 font-luxury text-3xl font-semibold sm:text-5xl">Así se vive Äura.</h2><div className="grid gap-4 md:grid-cols-3">{publicReviews.map((r) => <div key={r.id}><ReviewCard review={r} /><Link href={`/producto/${r.productId}#resenas`} className="mt-3 inline-flex min-h-11 items-center text-sm text-aura-cognac underline">Conocer la fragancia</Link></div>)}</div></div></section>}
       <InspirationsMarquee />

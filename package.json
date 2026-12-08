@@ -28,8 +28,10 @@
     "test:db": "bash supabase/tests/run.sh"
   },
   "dependencies": {
+    "@gsap/react": "2.1.2",
     "@next/third-parties": "^16.2.10",
     "@supabase/supabase-js": "^2.118.0",
+    "gsap": "3.15.1",
     "jose": "^6.2.12",
     "lucide-react": "^0.564.0",
     "motion": "^13.5.1",

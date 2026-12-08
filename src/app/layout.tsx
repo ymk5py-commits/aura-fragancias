@@ -1,25 +1,25 @@
 import type { Metadata, Viewport } from 'next';
-import { Bricolage_Grotesque, Jost } from 'next/font/google';
+import { Inter, Inter_Tight } from 'next/font/google';
 import './globals.css';
 import Providers from './providers';
 import MarketingTags from '../components/MarketingTags';
 import CookieConsent from '../components/CookieConsent';
+import ServiceWorkerRegister from '../components/pwa/ServiceWorkerRegister';
 import { getProducts, getSettings } from '../lib/serverData';
 import { SITE } from '../lib/site';
 import { safeJsonLd } from '../lib/jsonLd';
 
-// Bricolage Grotesque aporta una voz contemporánea y propia sin recurrir al
-// serif editorial genérico. Jost mantiene el cuerpo claro y geométrico.
-const bricolage = Bricolage_Grotesque({
+// Inter Tight para títulos (seria, con carácter y sin el look de plantilla) e Inter para texto e interfaz.
+const display = Inter_Tight({
   subsets: ['latin'],
   weight: ['400', '500', '600', '700', '800'],
   variable: '--font-display',
   display: 'swap',
 });
 
-const jost = Jost({
+const body = Inter({
   subsets: ['latin'],
-  weight: ['300', '400', '500', '600'],
+  weight: ['300', '400', '500', '600', '700'],
   variable: '--font-body',
   display: 'swap',
 });
@@ -28,6 +28,8 @@ export const viewport: Viewport = {
   themeColor: '#580c17',
   width: 'device-width',
   initialScale: 1,
+  // El contenido llega hasta los bordes en teléfonos con muesca; los elementos fijos respetan env(safe-area-inset-*).
+  viewportFit: 'cover',
 };
 
 export const metadata: Metadata = {
@@ -60,6 +62,10 @@ export const metadata: Metadata = {
     description: 'Alta perfumería en Paraguay con 30% de concentración. Inspiraciones olfativas premium.',
     images: ['/brand/aura-social-1200x630.png'],
   },
+  manifest: '/manifest.webmanifest',
+  applicationName: 'Äura Fragancias',
+  appleWebApp: { capable: true, title: 'Äura', statusBarStyle: 'default' },
+  formatDetection: { telephone: false },
   icons: {
     icon: [{ url: '/brand/aura-icon.svg', type: 'image/svg+xml' }, { url: '/favicon-32.png', sizes: '32x32', type: 'image/png' }],
     apple: '/apple-touch-icon.png',
@@ -99,7 +105,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const [settings, productsData] = await Promise.all([getSettings(), getProducts()]);
 
   return (
-    <html lang="es" className={`${bricolage.variable} ${jost.variable}`}>
+    <html lang="es" className={`${display.variable} ${body.variable}`}>
       <head>
         <link rel="preconnect" href="https://res.cloudinary.com" />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd([storeJsonLd, webSiteJsonLd]) }} />
@@ -111,6 +117,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
         <MarketingTags />
         <CookieConsent />
+        <ServiceWorkerRegister />
       </body>
     </html>
   );

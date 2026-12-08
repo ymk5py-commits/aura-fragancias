@@ -55,20 +55,20 @@ const Footer: React.FC = () => {
 
           <div>
             <h4 className="mb-5 text-[10px] font-bold uppercase tracking-[0.2em] text-aura-gold">Tienda</h4>
-            <ul className="space-y-3 text-sm text-white/65">
-              {collections.map(({ label, href }) => <li key={href}><Link href={href} className="transition-colors hover:text-white">{label}</Link></li>)}
-              <li><Link href="/buscar" className="transition-colors hover:text-white">Buscar fragancias</Link></li>
-              <li><Link href="/mayoristas" className="transition-colors hover:text-white">Mayoristas</Link></li>
+            <ul className="space-y-0 text-sm text-white/65 sm:space-y-3">
+              {collections.map(({ label, href }) => <li key={href}><Link href={href} className="inline-flex min-h-11 items-center transition-colors hover:text-white sm:min-h-0">{label}</Link></li>)}
+              <li><Link href="/buscar" className="inline-flex min-h-11 items-center transition-colors hover:text-white sm:min-h-0">Buscar fragancias</Link></li>
+              <li><Link href="/mayoristas" className="inline-flex min-h-11 items-center transition-colors hover:text-white sm:min-h-0">Mayoristas</Link></li>
             </ul>
           </div>
 
           <div>
             <h4 className="mb-5 text-[10px] font-bold uppercase tracking-[0.2em] text-aura-gold">Información</h4>
-            <ul className="space-y-3 text-sm text-white/65">
-              <li><Link href="/guias" className="transition-colors hover:text-white">Guías para elegir</Link></li>
-              <li><Link href="/sobre-inspiraciones" className="transition-colors hover:text-white">Sobre las inspiraciones</Link></li>
-              <li><Link href="/terminos-y-condiciones" className="transition-colors hover:text-white">Términos y condiciones</Link></li>
-              <li><Link href="/envios-y-devoluciones" className="transition-colors hover:text-white">Envíos y devoluciones</Link></li>
+            <ul className="space-y-0 text-sm text-white/65 sm:space-y-3">
+              <li><Link href="/guias" className="inline-flex min-h-11 items-center transition-colors hover:text-white sm:min-h-0">Guías para elegir</Link></li>
+              <li><Link href="/sobre-inspiraciones" className="inline-flex min-h-11 items-center transition-colors hover:text-white sm:min-h-0">Sobre las inspiraciones</Link></li>
+              <li><Link href="/terminos-y-condiciones" className="inline-flex min-h-11 items-center transition-colors hover:text-white sm:min-h-0">Términos y condiciones</Link></li>
+              <li><Link href="/envios-y-devoluciones" className="inline-flex min-h-11 items-center transition-colors hover:text-white sm:min-h-0">Envíos y devoluciones</Link></li>
             </ul>
           </div>
 
@@ -89,7 +89,7 @@ const Footer: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex flex-col gap-2 py-7 text-[10px] font-medium uppercase tracking-[0.14em] text-white/38 sm:flex-row sm:justify-between">
+        <div className="flex flex-col gap-2 py-7 pb-[max(1.75rem,env(safe-area-inset-bottom))] text-[10px] font-medium uppercase tracking-[0.14em] text-white/38 sm:flex-row sm:justify-between">
           <span>&copy; {new Date().getFullYear()} Äura Fragancias. Todos los derechos reservados.</span>
           <span>Perfumes de inspiración olfativa.</span>
         </div>

@@ -8,8 +8,8 @@ import { EXPENSE_TYPES, INITIAL_RECIPE, emptyPackaging, packagingMissing, recipe
 
 export const money = (n: number | null) => n == null ? 'Por completar' : `Gs. ${n.toLocaleString('es-PY')}`;
 export const inputClass = 'w-full min-w-0 rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-aura-gold/30 focus:border-aura-gold';
-export const primaryClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-aura-ink text-white px-4 py-2.5 text-xs font-semibold hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed';
-export const secondaryClass = 'inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-200 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-40';
+export const primaryClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-aura-ink text-white px-4 py-2.5 text-xs font-semibold hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed';
+export const secondaryClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-zinc-200 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-40';
 
 export function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
   return <label className="block min-w-0"><span className="block text-xs font-medium text-zinc-600 mb-1.5">{label}</span>{children}{hint && <span className="block text-[11px] text-zinc-400 mt-1">{hint}</span>}</label>;
@@ -39,7 +39,7 @@ function Modal({ title, close, children, busy }: { title: string; close: () => v
   }, [busy, close]);
   return <div className="fixed inset-0 z-[1000] bg-black/55 flex justify-end" ref={dialog} role="dialog" aria-modal="true" aria-label={title}>
     <div className="w-full max-w-3xl bg-zinc-50 shadow-2xl overflow-y-auto">
-      <header className="sticky top-0 z-10 bg-white border-b px-5 sm:px-7 py-4 flex justify-between items-center"><h3 className="text-2xl font-luxury font-semibold">{title}</h3><button aria-label="Cerrar formulario" onClick={close} disabled={busy} className="p-2 rounded-lg hover:bg-zinc-100"><X size={20} /></button></header>
+      <header className="sticky top-0 z-10 bg-white border-b px-5 sm:px-7 py-3 sm:py-4 flex justify-between items-center gap-3"><h3 className="text-xl sm:text-2xl font-luxury font-semibold">{title}</h3><button type="button" aria-label="Cerrar formulario" onClick={close} disabled={busy} className="-mr-2 flex h-11 w-11 items-center justify-center rounded-lg hover:bg-zinc-100"><X size={20} /></button></header>
       {children}
     </div>
   </div>;
@@ -79,14 +79,14 @@ export function SaleForm({ initial, products, costs, prices, pendingSizes = [], 
         <Field label="Forma de pago"><select className={inputClass} value={sale.paymentMethod} onChange={(e) => patch({ paymentMethod: e.target.value })}>{PAYMENT_METHODS.map((c) => <option key={c}>{c}</option>)}</select></Field>
       </section>
       <section className="space-y-3">
-        <div className="flex items-center justify-between"><h4 className="font-semibold text-sm">Fragancias de la venta</h4><span className="text-xs text-zinc-500">{totals.units} unidades</span></div>
+        <div className="flex items-center justify-between"><h4 className="font-semibold text-sm">Fragancias de la venta</h4><span className="text-xs text-zinc-500">{totals.units} {totals.units === 1 ? 'unidad' : 'unidades'}</span></div>
         <datalist id="erp-products">{products.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}</datalist>
         <p className="rounded-lg bg-aura-ivory p-3 text-xs text-zinc-600">Costo automático por presentación, parametrizado en Costos. En una venta guardada se conserva el costo histórico; cambiar cliente, precio, cantidad o delivery no modifica el costo unitario. Una presentación distinta utiliza el costo actual.</p>
         {sale.items.map((item, index) => <div key={item.lineId} className="bg-white border border-zinc-200 rounded-xl p-4 space-y-3">
           <div className="flex items-center justify-between"><span className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">Fragancia {index + 1}</span><button type="button" aria-label={`Quitar fragancia ${index + 1}`} disabled={sale.items.length === 1} onClick={() => patch({ items: sale.items.filter((_, i) => i !== index) })} className="p-1 text-zinc-400 hover:text-red-600 disabled:opacity-30"><Trash2 size={16} /></button></div>
-          <div className="grid grid-cols-3 gap-3">
-            <Field label="Código"><input className={inputClass} required maxLength={60} list="erp-products" value={item.code} onChange={(e) => { const code = e.target.value.toUpperCase(); const product = products.find((p) => p.code === code); patchItem(index, { code, ...(product ? { name: product.name } : {}) }); }} placeholder="CC034" /></Field>
-            <div className="col-span-2"><Field label="Fragancia"><input className={inputClass} required maxLength={200} value={item.name} onChange={(e) => patchItem(index, { name: e.target.value })} placeholder="Nombre de la fragancia" /></Field></div>
+          <div className="grid grid-cols-5 sm:grid-cols-3 gap-3">
+            <div className="col-span-2 sm:col-span-1"><Field label="Código"><input className={inputClass} required maxLength={60} list="erp-products" value={item.code} onChange={(e) => { const code = e.target.value.toUpperCase(); const product = products.find((p) => p.code === code); patchItem(index, { code, ...(product ? { name: product.name } : {}) }); }} placeholder="CC034" /></Field></div>
+            <div className="col-span-3 sm:col-span-2"><Field label="Fragancia"><input className={inputClass} required maxLength={200} value={item.name} onChange={(e) => patchItem(index, { name: e.target.value })} placeholder="Nombre de la fragancia" /></Field></div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <Field label="Presentación"><select className={inputClass} value={item.size} onChange={(e) => { const size = e.target.value as SaleSize; const original = initial.updatedAt ? initial.items.find((line, i) => saleLineId(line, i) === item.lineId) : undefined; patchItem(index, changeSaleSize(item, size, costs, prices, original)); }}>{sortSizes([...Object.keys(costs), item.size]).map((size) => <option key={size}>{size}</option>)}</select></Field>
@@ -113,7 +113,7 @@ export function SaleForm({ initial, products, costs, prices, pendingSizes = [], 
         <p className="col-span-2 text-[11px] text-white/50">Productos − descuento − costo + delivery cobrado − delivery real − comisiones. Los gastos operativos se descuentan en el resumen.</p>
       </section>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-      <div className="flex justify-end gap-3"><button type="button" disabled={busy} onClick={onClose} className={secondaryClass}>Cancelar</button><button disabled={busy} className={primaryClass}>{busy && <Loader2 size={15} className="animate-spin" />} {busy ? 'Guardando…' : 'Guardar venta'}</button></div>
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 sm:-mx-7 sm:-mb-7 flex items-center justify-end gap-3 border-t border-zinc-200 bg-zinc-50/95 px-5 sm:px-7 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur [&>button]:flex-1 sm:[&>button]:flex-none"><p className="mr-auto hidden min-[400px]:block text-xs text-zinc-500 tabular-nums">Total <strong className="block text-sm text-zinc-900">{money(totals.total)}</strong></p><button type="button" disabled={busy} onClick={onClose} className={secondaryClass}>Cancelar</button><button disabled={busy} className={primaryClass}>{busy && <Loader2 size={15} className="animate-spin" />} {busy ? 'Guardando…' : 'Guardar venta'}</button></div>
     </form>
   </Modal>;
 }
@@ -147,7 +147,7 @@ export function ExpenseForm({ initial, onSave, onClose }: { initial: Expense; on
       <datalist id="erp-expense-categories">{['Publicidad', 'Celular / Internet', 'Movilidad', 'Impuestos', 'Insumos', 'Envases', 'Packaging', 'Equipamiento', 'Dividendos', 'Otros'].map((c) => <option key={c}>{c}</option>)}</datalist>
       <p className="bg-amber-50 rounded-lg p-3 text-xs text-amber-800">Los gastos operativos reducen la ganancia del período. Las compras de mercadería, inversiones y retiros se registran por separado en el flujo de caja, para no descontar dos veces el costo de los perfumes.</p>
       {error && <p role="alert" className="text-sm text-red-700 bg-red-50 p-3 rounded-lg">{error}</p>}
-      <div className="flex justify-end gap-3"><button type="button" className={secondaryClass} disabled={busy} onClick={onClose}>Cancelar</button><button className={primaryClass} disabled={busy}>{busy && <Loader2 size={15} className="animate-spin" />} Guardar gasto</button></div>
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 sm:-mx-7 sm:-mb-7 flex items-center justify-end gap-3 border-t border-zinc-200 bg-zinc-50/95 px-5 sm:px-7 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur [&>button]:flex-1 sm:[&>button]:flex-none"><button type="button" className={secondaryClass} disabled={busy} onClick={onClose}>Cancelar</button><button className={primaryClass} disabled={busy}>{busy && <Loader2 size={15} className="animate-spin" />} Guardar gasto</button></div>
     </form>
   </Modal>;
 }

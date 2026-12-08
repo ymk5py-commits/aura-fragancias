@@ -15,8 +15,8 @@
   --color-aura-cognac: #843046;
   --color-aura-wine: #580c17;
 
-  --font-luxury: var(--font-display), "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: var(--font-body), "Jost", "Futura", ui-sans-serif, system-ui, sans-serif;
+  --font-luxury: var(--font-display), "Inter Tight", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-body), "Inter", ui-sans-serif, system-ui, sans-serif;
 
   --shadow-luxe: 0 30px 80px -38px rgba(33, 23, 25, 0.52);
   --shadow-card: 0 22px 50px -32px rgba(33, 23, 25, 0.38);
@@ -231,3 +231,24 @@ p { text-wrap: pretty; }
     scroll-behavior: auto !important;
   }
 }
+/* ============================================================
+   Celular y app instalada
+   ============================================================ */
+
+/* iOS agranda la página al enfocar un campo con letra de menos de 16 px: en celular, siempre 16 px. */
+@media (max-width: 639.98px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* App instalada: sin rebote que tire de toda la página y sin selección accidental en botones. */
+@media (display-mode: standalone) {
+  html, body { overscroll-behavior-y: none; }
+  button, [role="button"], nav a { -webkit-user-select: none; user-select: none; }
+}
+
+/* Margen inferior para lo que queda fijo abajo (barra de inicio del iPhone, gestos de Android). */
+.pb-safe { padding-bottom: env(safe-area-inset-bottom); }

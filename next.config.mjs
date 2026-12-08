@@ -57,6 +57,18 @@ nextConfig.headers = async () => [
     source: '/banners/:path*',
     headers: [{ key: 'Cache-Control', value: 'public, max-age=604800, stale-while-revalidate=86400' }],
   },
+  // El service worker se revisa en cada visita: una versión nueva llega apenas se despliega.
+  {
+    source: '/sw.js',
+    headers: [
+      { key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' },
+      { key: 'Content-Type', value: 'application/javascript; charset=utf-8' },
+    ],
+  },
+  {
+    source: '/:file(manifest|admin).webmanifest',
+    headers: [{ key: 'Cache-Control', value: 'public, max-age=3600' }],
+  },
 ];
 
 export default nextConfig;

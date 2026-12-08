@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import InstallAppButton from '../components/pwa/InstallAppButton';
 import { Eye, EyeOff, Lock, Mail, Loader2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -105,9 +106,12 @@ const AdminLogin: React.FC = () => {
           </button>
         </form>
 
-        <a href="/" className="block text-center text-[10px] tracking-[0.2em] uppercase text-white/40 hover:text-white/70 mt-6 transition-colors">
-          ← Volver a la tienda
-        </a>
+        <div className="mt-6 flex flex-col items-center gap-1">
+          <InstallAppButton label="Instalar el panel como app" className="flex min-h-11 items-center gap-2 px-3 text-[10px] font-bold tracking-[0.2em] uppercase text-aura-gold hover:text-white transition-colors [&>span]:inline" />
+          <a href="/" className="flex min-h-11 items-center text-[10px] tracking-[0.2em] uppercase text-white/50 hover:text-white/80 transition-colors">
+            ← Volver a la tienda
+          </a>
+        </div>
       </div>
     </div>
   );

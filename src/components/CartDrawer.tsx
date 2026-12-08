@@ -53,7 +53,7 @@ const CartDrawer: React.FC = () => {
             <ShoppingBag size={17} className="text-aura-gold" />
             <h2 className="text-[11px] font-bold tracking-[0.3em] uppercase">Tu Carrito</h2>
           </div>
-          <button onClick={closeDrawer} aria-label="Cerrar carrito" className="p-1.5 text-white/60 hover:text-white transition-colors">
+          <button onClick={closeDrawer} aria-label="Cerrar carrito" className="-mr-2 flex h-11 w-11 items-center justify-center text-white/60 hover:text-white transition-colors">
             <X size={20} />
           </button>
         </div>
@@ -107,14 +107,14 @@ const CartDrawer: React.FC = () => {
                     {item.giftCard && <p className="text-xs text-aura-wine">Para {item.giftCard.recipient || "quien vos elijas"} · 60 días de vigencia</p>}
                     <div className="flex items-center justify-between mt-2">
                       <div className="flex items-center border border-zinc-200">
-                        <button onClick={() => updateQuantity(item.id, -1)} aria-label="Restar" className="p-1.5 text-zinc-500 hover:bg-zinc-50"><Minus size={12} /></button>
+                        <button onClick={() => updateQuantity(item.id, -1)} aria-label="Restar" className="flex h-10 w-10 items-center justify-center text-zinc-500 sm:h-8 sm:w-8 hover:bg-zinc-50"><Minus size={12} /></button>
                         <span className="w-8 text-center text-[11px] font-bold text-aura-ink tabular">{item.quantity}</span>
-                        <button onClick={() => updateQuantity(item.id, 1)} aria-label="Sumar" className="p-1.5 text-zinc-500 hover:bg-zinc-50"><Plus size={12} /></button>
+                        <button onClick={() => updateQuantity(item.id, 1)} aria-label="Sumar" className="flex h-10 w-10 items-center justify-center text-zinc-500 sm:h-8 sm:w-8 hover:bg-zinc-50"><Plus size={12} /></button>
                       </div>
                       <span className="text-[12px] font-semibold text-aura-ink tabular">Gs. {(item.price * item.quantity).toLocaleString('es-PY')}</span>
                     </div>
                   </div>
-                  <button onClick={() => removeFromCart(item.id)} aria-label="Quitar" className="shrink-0 self-start p-1 text-zinc-300 hover:text-red-500 transition-colors">
+                  <button onClick={() => removeFromCart(item.id)} aria-label="Quitar" className="-mr-2 -mt-2 flex h-10 w-10 shrink-0 items-center justify-center self-start text-zinc-400 hover:text-red-500 transition-colors">
                     <Trash2 size={14} />
                   </button>
                 </div>
@@ -122,7 +122,7 @@ const CartDrawer: React.FC = () => {
             </div>
 
             {/* Footer */}
-            <div className="border-t border-zinc-100 px-6 py-5 shrink-0 bg-white">
+            <div className="border-t border-zinc-100 px-6 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shrink-0 bg-white">
               <div className="flex justify-between items-center mb-4">
                 <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-[0.2em]">Subtotal</span>
                 <span className="text-lg font-luxury font-semibold text-aura-ink tabular">Gs. {subtotal.toLocaleString('es-PY')}</span>

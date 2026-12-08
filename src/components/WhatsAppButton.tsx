@@ -39,7 +39,7 @@ const WhatsAppButton: React.FC = () => {
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Escribinos por WhatsApp"
-      className={`group fixed bottom-5 right-5 sm:bottom-6 sm:right-6 z-[120] flex items-center gap-0 transition-[opacity,transform] duration-300 ${show ? 'opacity-100' : 'pointer-events-none translate-y-4 opacity-0'}`}
+      className={`group fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] right-5 sm:bottom-6 sm:right-6 z-[120] flex items-center gap-0 transition-[opacity,transform] duration-300 ${show ? 'opacity-100' : 'pointer-events-none translate-y-4 opacity-0'}`}
     >
       <span className="pointer-events-none mr-3 hidden sm:block max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-300 group-hover:max-w-[180px] group-hover:opacity-100">
         <span className="block bg-aura-ink text-white text-[10px] font-semibold tracking-[0.2em] uppercase px-4 py-2.5 rounded-full border border-white/10 shadow-xl">

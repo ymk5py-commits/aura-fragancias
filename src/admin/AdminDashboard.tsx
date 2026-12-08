@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Plus, Search, Eye, EyeOff, Pencil, Trash2, LogOut, Download, Loader2, ExternalLink, PackageOpen, AlertTriangle,
+  Plus, Search, Eye, EyeOff, Pencil, Trash2, LogOut, Download, Loader2, ExternalLink, PackageOpen, AlertTriangle, KeyRound,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useProducts } from '../context/ProductsContext';
@@ -19,6 +19,7 @@ import AdminBrand from './AdminBrand';
 import AdminReviews from './AdminReviews';
 import AdminAlertas from './AdminAlertas';
 import ChangePassword from './ChangePassword';
+import InstallAppButton from '../components/pwa/InstallAppButton';
 import { subscribeIncidents, INCIDENT_LABELS } from '../lib/incidentsService';
 import type { Incident } from '../types';
 
@@ -60,6 +61,12 @@ const AdminDashboard: React.FC = () => {
     window.addEventListener('hashchange', readHash);
     return () => window.removeEventListener('hashchange', readHash);
   }, [cajaOnly]);
+
+  // En el celular las pestañas se desplazan de costado: la elegida siempre queda a la vista.
+  const tabsRef = React.useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tabsRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tab]);
 
   const goToTab = (next: AdminTab) => {
     prepareTab(next);
@@ -142,7 +149,7 @@ const AdminDashboard: React.FC = () => {
     <div className="min-h-dvh bg-zinc-50">
       {/* Top bar */}
       <header className="bg-aura-ink text-white sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 sm:py-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <img src="/brand/aura-wordmark-white.png" alt="Äura" className="h-auto w-24 sm:w-28" width={1600} height={534} />
             <div>
@@ -150,15 +157,16 @@ const AdminDashboard: React.FC = () => {
               <span className="text-[9px] tracking-[0.25em] uppercase text-aura-gold">Panel Admin</span>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 sm:gap-3">
             <a href="/" target="_blank" rel="noopener noreferrer" className="hidden sm:flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-white/70 hover:text-white transition-colors">
               <ExternalLink size={13} /> Ver tienda
             </a>
             <span className="hidden md:block text-[11px] text-white/50">{user?.email}</span>
-            <button onClick={() => setShowPassword(true)} className="hidden sm:flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-white/70 hover:text-white transition-colors">
-              Contraseña
+            <InstallAppButton className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-white/70 hover:text-white transition-colors sm:min-w-0" />
+            <button onClick={() => setShowPassword(true)} aria-label="Cambiar contraseña" className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-white/70 hover:text-white transition-colors sm:min-w-0">
+              <KeyRound size={14} className="sm:hidden" aria-hidden="true" /><span className="hidden sm:inline">Contraseña</span>
             </button>
-            <button onClick={() => logout()} className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 px-3 py-2 text-[10px] font-bold uppercase tracking-[0.15em] transition-colors">
+            <button onClick={() => logout()} className="flex min-h-11 items-center gap-1.5 bg-white/10 hover:bg-white/20 px-3 py-2 text-[10px] font-bold uppercase tracking-[0.15em] transition-colors">
               <LogOut size={13} /> Salir
             </button>
           </div>
@@ -166,8 +174,8 @@ const AdminDashboard: React.FC = () => {
       </header>
 
       {/* Tabs */}
-      <div className="bg-white border-b border-zinc-100 sticky top-[57px] z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex gap-1 overflow-x-auto">
+      <div className="bg-white border-b border-zinc-100 sticky top-[56px] sm:top-[60px] z-20">
+        <div ref={tabsRef} className="max-w-7xl mx-auto px-4 sm:px-6 flex gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
           {([
             { key: 'products', label: 'Productos' },
             { key: 'orders', label: 'Pedidos' },
@@ -181,6 +189,7 @@ const AdminDashboard: React.FC = () => {
           ] as const).filter((t) => !cajaOnly || t.key === 'sales').map((t) => (
             <button
               key={t.key}
+              aria-current={tab === t.key ? 'page' : undefined}
               onClick={() => goToTab(t.key)}
               onPointerEnter={() => prepareTab(t.key)}
               onFocus={() => prepareTab(t.key)}
@@ -357,7 +366,7 @@ const AdminDashboard: React.FC = () => {
       )}
 
       {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[1100] bg-aura-ink text-white px-6 py-3 text-[11px] font-bold tracking-[0.15em] uppercase shadow-2xl animate-slide-up">
+        <div className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[1100] bg-aura-ink text-white px-6 py-3 text-[11px] font-bold tracking-[0.15em] uppercase shadow-2xl animate-slide-up">
           {toast}
         </div>
       )}

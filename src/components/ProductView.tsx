@@ -55,11 +55,11 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
     <main className="min-h-screen flex-grow bg-aura-ivory pb-20 pt-32 sm:pt-36">
       <div className="section-shell">
         <nav aria-label="Ruta de navegación" className="mb-9 flex flex-wrap items-center gap-1.5 border-b border-aura-ink/12 pb-5 text-[10px] font-bold uppercase tracking-[0.15em] text-aura-ink/50">
-          <Link href="/" className="hover:text-zinc-900 transition-colors">Inicio</Link>
+          <Link href="/" className="inline-flex min-h-8 items-center hover:text-zinc-900 transition-colors">Inicio</Link>
           <ChevronRight size={12} className="shrink-0" />
           {breadcrumb && (
             <>
-              <Link href={breadcrumb.genderPath} className="hover:text-zinc-900 transition-colors">{breadcrumb.genderLabel}</Link>
+              <Link href={breadcrumb.genderPath} className="inline-flex min-h-8 items-center hover:text-zinc-900 transition-colors">{breadcrumb.genderLabel}</Link>
               <ChevronRight size={12} className="shrink-0" />
             </>
           )}
@@ -108,12 +108,18 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
                   <span className="text-[9px] font-bold text-white uppercase tracking-widest">ID: {perfume.code}</span>
                 </div>
                 <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(window.location.href);
+                  onClick={async () => {
+                    // En el celular abre el menú de compartir del sistema (WhatsApp, Instagram…); si no hay, copia el enlace.
+                    const url = window.location.href;
+                    if (typeof navigator.share === 'function') {
+                      try { await navigator.share({ title: `${perfume.name} | Äura Fragancias`, url }); return; }
+                      catch (error) { if (error instanceof DOMException && error.name === 'AbortError') return; }
+                    }
+                    try { await navigator.clipboard.writeText(url); } catch { return; }
                     setCopied(true);
                     setTimeout(() => setCopied(false), 2000);
                   }}
-                  className={`flex items-center gap-2 border px-4 py-2 transition-all ${copied ? 'bg-green-50 border-green-200' : 'bg-transparent border-aura-ink/20 hover:border-aura-cognac'}`}
+                  className={`flex min-h-11 items-center gap-2 border px-4 py-2 transition-all ${copied ? 'bg-green-50 border-green-200' : 'bg-transparent border-aura-ink/20 hover:border-aura-cognac'}`}
                 >
                   <span className={`text-[9px] font-bold uppercase tracking-widest ${copied ? 'text-green-600' : 'text-zinc-600'}`}>{copied ? 'Copiado ✓' : 'Compartir'}</span>
                 </button>
@@ -230,7 +236,7 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
                   </div>
                   <button
                     onClick={(e) => { e.preventDefault(); e.stopPropagation(); addToCart(p, PRICES[1].size); }}
-                    className="mt-2 w-full border border-zinc-200 py-2 text-[9px] font-bold tracking-[0.2em] uppercase text-zinc-600 hover:border-aura-ink hover:text-aura-ink transition-colors"
+                    className="mt-2 min-h-11 w-full border border-zinc-200 py-2 text-[9px] font-bold tracking-[0.2em] uppercase text-zinc-600 hover:border-aura-ink hover:text-aura-ink transition-colors"
                   >
                     Agregar
                   </button>

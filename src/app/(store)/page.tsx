@@ -11,7 +11,7 @@ import InspirationsMarquee from '../../components/InspirationsMarquee';
 import AsciiEditorial from '../../components/AsciiEditorial';
 import Link from 'next/link';
 import GuideLinks from '../../components/GuideLinks';
-import WindowGrid from '../../components/WindowGrid';
+import FlipGallery from '../../components/FlipGallery';
 import { productArtworkUrl } from '../../lib/productArtwork';
 import { ReviewCard } from '../../components/Reviews';
 import { getApprovedReviews } from '../../lib/server/reviews';
@@ -29,12 +29,12 @@ export default async function HomePage() {
     .sort((a, b) => b.score - a.score)
     .slice(0, TOP_SELLERS_COUNT)
     .map((x) => x.p);
-  // Galería: primero las novedades y después el resto del catálogo que no está en Top Ventas, seis en total.
+  // Galería: primero las novedades y después el resto del catálogo que no está en Top Ventas; cinco (visor + 4 miniaturas).
   const shown = new Set(bestSellers.map((p) => p.code));
   const gallery = [...products.filter((p) => p.badge === 'New'), ...products]
     .filter((p, i, list) => !shown.has(p.code) && list.findIndex((q) => q.code === p.code) === i)
-    .slice(0, 6)
-    .map((p) => ({ src: productArtworkUrl(p), alt: `${p.name}, inspiración ${p.inspiration}`, title: `${p.name} · ${p.inspiration}`, href: `/producto/${p.code}` }));
+    .slice(0, 5)
+    .map((p) => ({ src: productArtworkUrl(p), alt: `${p.name}, inspiración ${p.inspiration}`, title: p.name, note: `Inspiración ${p.inspiration} · ${p.family.toLowerCase()}`, href: `/producto/${p.code}` }));
 
   return (
     <main>
@@ -79,7 +79,7 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {gallery.length >= 3 && (
+      {gallery.length === 5 && (
         <section className="bg-aura-ink py-16 text-aura-ivory sm:py-28" aria-labelledby="home-gallery">
           <div className="section-shell">
             <div className="mb-12 grid gap-6 sm:mb-20 md:grid-cols-[1fr_auto] md:items-end">
@@ -94,7 +94,7 @@ export default async function HomePage() {
                 <ArrowRight size={14} className="transition-transform group-hover:translate-x-1" />
               </Link>
             </div>
-            <WindowGrid items={gallery} />
+            <FlipGallery items={gallery} />
           </div>
         </section>
       )}

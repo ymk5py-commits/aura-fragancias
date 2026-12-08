@@ -43,7 +43,7 @@ test('el servidor distingue administradora, Caja y cuentas sin rol', async () =>
 test('en /api/admin/<operación> la Caja solo guarda ventas y gastos', async () => {
   assert.deepEqual([...adminAuth.CAJA_OPERATIONS], ['save-sale', 'save-expense']);
   const ran = [];
-  const ops = Object.fromEntries(['confirm-order', 'cancel-order', 'redeem-gift-card', 'save-sale', 'save-expense', 'cost-recipe', 'import-ledger'].map((op) => [op, async () => { ran.push(op); return null; }]));
+  const ops = Object.fromEntries(['confirm-order', 'cancel-order', 'redeem-gift-card', 'save-sale', 'save-expense', 'cost-recipe', 'cash-opening', 'import-ledger'].map((op) => [op, async () => { ran.push(op); return null; }]));
   const route = load('../src/app/api/admin/[op]/route.ts', {
     '../../../../lib/server/adminOps': { ADMIN_OPERATIONS: ops },
     '../../../../lib/server/adminAuth': adminAuth,
@@ -52,7 +52,7 @@ test('en /api/admin/<operación> la Caja solo guarda ventas y gastos', async () 
   const call = async (role, op) => (await route.POST(await request(role), { params: Promise.resolve({ op }) })).status;
   assert.equal(await call('caja', 'save-sale'), 200);
   assert.equal(await call('caja', 'save-expense'), 200);
-  for (const op of ['confirm-order', 'cancel-order', 'redeem-gift-card', 'cost-recipe', 'import-ledger']) assert.equal(await call('caja', op), 403, op);
+  for (const op of ['confirm-order', 'cancel-order', 'redeem-gift-card', 'cost-recipe', 'cash-opening', 'import-ledger']) assert.equal(await call('caja', op), 403, op);
   for (const op of ['confirm-order', 'cost-recipe']) assert.equal(await call('admin', op), 200, op);
   assert.deepEqual(ran, ['save-sale', 'save-expense', 'confirm-order', 'cost-recipe']);
 });

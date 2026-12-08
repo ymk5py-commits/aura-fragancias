@@ -6,7 +6,7 @@ import type { PoolClient } from 'pg';
 import type { Order } from '../../types';
 import { giftCardEntries, isGiftCard, newGiftCard, orderAmounts, validateGiftCardUse } from '../giftCards';
 import { INITIAL_COSTS, enforceSaleCosts, orderToSale, saleTotals, validateSale, type Sale, type SaleSize } from '../sales';
-import { recipeCost, recipeSizes, validateExpense, validateRecipe, type CostRecipe, type Expense } from '../erp';
+import { recipeCost, recipeSizes, validateCashOpening, validateExpense, validateRecipe, type CashOpening, type CostRecipe, type Expense } from '../erp';
 import type { ImportRow } from '../erpImport';
 import { giftCardFromRow, orderFromRow, saleFromRow, snakeifyObject, type Row } from '../supabaseMap';
 
@@ -214,6 +214,16 @@ export async function saveCostRecipe(client: PoolClient, input: { recipe: CostRe
     'on conflict (id) do update set costs = excluded.costs, recipe = excluded.recipe, updated_at = now()');
 }
 
+/** Saldo inicial de caja (o null para quitarlo). Se guarda en sales_config, fila 'saldo-inicial', columna costs. */
+export async function saveCashOpening(client: PoolClient, input: { opening: CashOpening | null }) {
+  const { opening } = input;
+  if (opening === null) { await client.query("delete from public.sales_config where id = 'saldo-inicial'"); return; }
+  const error = validateCashOpening(opening);
+  if (error) throw new Error(error);
+  await insertRow(client, 'sales_config', { id: 'saldo-inicial', costs: { month: opening.month, amount: opening.amount } },
+    'on conflict (id) do update set costs = excluded.costs, updated_at = now()');
+}
+
 /** Importación reanudable: crea solamente IDs de origen nuevos y nunca pisa una venta editada. */
 export async function importLedger(client: PoolClient, input: { rows: ImportRow[] }) {
   const { rows } = input;
@@ -243,6 +253,7 @@ export const ADMIN_OPERATIONS = {
   'save-sale': saveSale,
   'save-expense': saveExpense,
   'cost-recipe': saveCostRecipe,
+  'cash-opening': saveCashOpening,
   'import-ledger': importLedger,
 } as const;
 

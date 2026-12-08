@@ -123,6 +123,33 @@ export function erpSummary(sales: Sale[], expenses: Expense[]) {
   };
 }
 
+/** Saldo de la cuenta al empezar un mes. Desde ese mes, la caja arrastra el saldo de un mes al siguiente. */
+export interface CashOpening { month: string; amount: number }
+
+export function validateCashOpening(opening: CashOpening) {
+  if (!opening || !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(opening.month))) return 'Elegí el mes del saldo inicial.';
+  if (!Number.isSafeInteger(opening.amount) || Math.abs(opening.amount) > 1e12) return 'El saldo debe ser un número entero.';
+  return null;
+}
+
+/** Flujo de caja de movimientos sueltos: cobros − delivery real − comisiones − gastos pagados. Igual que erpSummary().cashFlow. */
+export function cashFlowOf(sales: Pick<Sale, 'status' | 'collected' | 'deliveryActual' | 'otherCosts'>[], expenses: Pick<Expense, 'status' | 'amount'>[]) {
+  const active = sales.filter((s) => s.status !== 'anulada');
+  return active.reduce((sum, s) => sum + s.collected - s.deliveryActual - s.otherCosts, 0)
+    - expenses.filter((e) => e.status === 'pagado').reduce((sum, e) => sum + e.amount, 0);
+}
+
+/**
+ * Saldo inicial y final de caja del mes elegido.
+ * Inicial = saldo cargado + flujo de todos los meses entre el saldo cargado y el mes anterior.
+ * Null si no hay saldo cargado o el mes es anterior a él.
+ */
+export function cashBalance(opening: CashOpening | null, month: string, previousFlow: number | null, monthFlow: number) {
+  if (!opening || month < opening.month || previousFlow == null) return null;
+  const start = opening.amount + (month === opening.month ? 0 : previousFlow);
+  return { start, end: start + monthFlow };
+}
+
 export function expensesCsv(expenses: Expense[]) {
   return '\uFEFF' + [
     ['Movimiento', 'Fecha', 'Tipo', 'Categoría', 'Detalle', 'Proveedor / socio', 'Monto', 'Pago', 'Estado', 'Notas'],

@@ -180,3 +180,17 @@ test('a recipe saved before the tester gets it with its initial cost and price, 
   const edited = { ...erp.INITIAL_RECIPE, packaging: { ...erp.INITIAL_RECIPE.packaging, TESTER: { ...erp.INITIAL_RECIPE.packaging.TESTER, other: 3000 } } };
   assert.equal(erp.withFixedSizes(edited), edited);
 });
+
+test('cash balance carries the final balance of each month into the next one', () => {
+  const opening = { month: '2026-10', amount: 1000000 };
+  assert.equal(erp.cashBalance(null, '2026-11', 0, 50000), null);
+  assert.equal(erp.cashBalance(opening, '2026-09', 0, 50000), null);
+  assert.deepEqual({ ...erp.cashBalance(opening, '2026-10', 0, -200000) }, { start: 1000000, end: 800000 });
+  assert.deepEqual({ ...erp.cashBalance(opening, '2026-11', -200000, 300000) }, { start: 800000, end: 1100000 });
+  assert.equal(erp.cashBalance(opening, '2026-11', null, 0), null);
+  const flow = erp.cashFlowOf([sale, { ...sale, status: 'anulada' }], [expense, { ...expense, status: 'pendiente' }]);
+  assert.equal(flow, erp.erpSummary([sale], [expense, { ...expense, status: 'pendiente' }]).cashFlow);
+  assert.equal(erp.validateCashOpening({ month: '2026-13', amount: 1 }), 'Elegí el mes del saldo inicial.');
+  assert.equal(erp.validateCashOpening({ month: '2026-10', amount: 1.5 }), 'El saldo debe ser un número entero.');
+  assert.equal(erp.validateCashOpening({ month: '2026-10', amount: -5000 }), null);
+});

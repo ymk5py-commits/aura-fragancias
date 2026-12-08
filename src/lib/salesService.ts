@@ -3,7 +3,7 @@ import { getSupabase, toError, watch } from './supabase';
 import { expenseFromRow, saleFromRow, type Row } from './supabaseMap';
 import type { Order } from '../types';
 import { INITIAL_COSTS, validateSale, type Sale, type SaleSize } from './sales';
-import { INITIAL_RECIPE, validateRecipe, withFixedSizes, validateExpense, type CostRecipe, type Expense } from './erp';
+import { INITIAL_RECIPE, cashFlowOf, validateCashOpening, validateRecipe, withFixedSizes, validateExpense, type CashOpening, type CostRecipe, type Expense } from './erp';
 import type { ImportRow } from './erpImport';
 
 export async function loadImportSnapshot() {
@@ -65,6 +65,54 @@ export async function saveCostRecipe(recipe: CostRecipe) {
   const error = validateRecipe(recipe);
   if (error) throw new Error(error);
   await adminCall('cost-recipe', { recipe });
+}
+
+/** Saldo inicial de caja: fila 'saldo-inicial' de sales_config, guardado en la columna costs como { month, amount }. */
+export async function subscribeCashOpening(callback: (opening: CashOpening | null) => void, onError: (error: Error) => void) {
+  return watch<Row | null>(
+    ['sales_config'],
+    (sb) => sb.from('sales_config').select('costs').eq('id', 'saldo-inicial').maybeSingle(),
+    (row) => {
+      const value = row?.costs as CashOpening | null | undefined;
+      callback(value && !validateCashOpening(value) ? { month: value.month, amount: value.amount } : null);
+    },
+    onError,
+  );
+}
+
+export async function saveCashOpening(opening: CashOpening | null) {
+  if (opening) { const error = validateCashOpening(opening); if (error) throw new Error(error); }
+  await adminCall('cash-opening', { opening });
+}
+
+/** Flujo de caja acumulado entre dos fechas (inclusive). Lee por páginas: Supabase devuelve hasta 1000 filas por consulta. */
+export async function subscribeCashFlow(from: string, to: string, callback: (flow: number) => void, onError: (error: Error) => void) {
+  const PAGE = 1000;
+  const all = async <T,>(query: (start: number) => PromiseLike<{ data: T[] | null; error: { message: string; code?: string } | null }>) => {
+    const rows: T[] = [];
+    for (let start = 0; ; start += PAGE) {
+      const { data, error } = await query(start);
+      if (error) throw toError(error);
+      rows.push(...(data || []));
+      if (!data || data.length < PAGE) return rows;
+    }
+  };
+  return watch<number>(
+    ['sales', 'expenses'],
+    async (sb) => {
+      const [sales, expenses] = await Promise.all([
+        all<Row>((start) => sb.from('sales').select('id,status,collected,delivery_actual,other_costs').gte('date', from).lte('date', to).order('id').range(start, start + PAGE - 1)),
+        all<Row>((start) => sb.from('expenses').select('id,status,amount').gte('date', from).lte('date', to).order('id').range(start, start + PAGE - 1)),
+      ]);
+      const flow = cashFlowOf(
+        sales.map((s) => ({ status: String(s.status) as Sale['status'], collected: Number(s.collected) || 0, deliveryActual: Number(s.delivery_actual) || 0, otherCosts: Number(s.other_costs) || 0 })),
+        expenses.map((e) => ({ status: String(e.status) as Expense['status'], amount: Number(e.amount) || 0 })),
+      );
+      return { data: flow, error: null };
+    },
+    callback,
+    onError,
+  );
 }
 
 export async function subscribeExpenses(from: string, to: string, callback: (expenses: Expense[]) => void, onError: (error: Error) => void) {

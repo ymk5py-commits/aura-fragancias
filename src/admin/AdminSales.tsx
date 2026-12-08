@@ -6,8 +6,8 @@ import { useProducts } from '../context/ProductsContext';
 import { useSettings } from '../context/SettingsContext';
 import type { Perfume } from '../types';
 import { INITIAL_COSTS, paraguayDate, saleTotals, salesCsv, type Sale, type SaleSize } from '../lib/sales';
-import { EXPENSE_TYPES, INITIAL_RECIPE, erpSummary, expensesCsv, packagingMissing, recipeSizes, type CostRecipe, type Expense } from '../lib/erp';
-import { saveSale, saveExpense, saveCostRecipe, subscribeSales, subscribeExpenses, subscribeSaleConfiguration, importLedger, loadImportSnapshot } from '../lib/salesService';
+import { EXPENSE_TYPES, INITIAL_RECIPE, cashBalance, erpSummary, expensesCsv, packagingMissing, recipeSizes, type CashOpening, type CostRecipe, type Expense } from '../lib/erp';
+import { saveSale, saveExpense, saveCostRecipe, saveCashOpening, subscribeCashFlow, subscribeCashOpening, subscribeSales, subscribeExpenses, subscribeSaleConfiguration, importLedger, loadImportSnapshot } from '../lib/salesService';
 import { CostForm, ExpenseForm, SaleForm, inputClass, money, primaryClass, secondaryClass } from './ErpForms';
 import AdminConversions from './AdminConversions';
 import AdminImport from './AdminImport';
@@ -21,6 +21,30 @@ export interface ErpPanelProps {
   onImport?: (rows: ImportRow[], onProgress: (done: number) => void) => Promise<{ created: number; skipped: number }>;
   /** Cuenta de Caja: resumen, ventas y gastos. Sin costos, historial ni conversiones de Meta (eso es de las administradoras). */
   cajaOnly?: boolean;
+  /** Saldo de la cuenta cargado una vez; null si todavía no se cargó. */
+  cashOpening?: CashOpening | null;
+  /** Flujo de caja desde el mes del saldo inicial hasta el mes anterior al elegido; null mientras carga. */
+  previousFlow?: number | null;
+  onSaveOpening?: (opening: CashOpening | null) => Promise<void>;
+}
+
+function OpeningForm({ initial, month, onSave, onClose }: { initial: CashOpening | null; month: string; onSave: (opening: CashOpening | null) => Promise<void>; onClose: () => void }) {
+  const [openingMonth, setOpeningMonth] = useState(initial?.month || month);
+  const [amount, setAmount] = useState(initial ? String(initial.amount) : '');
+  const [saving, setSaving] = useState(false); const [error, setError] = useState('');
+  const save = async (value: CashOpening | null) => {
+    setSaving(true); setError('');
+    try { await onSave(value); onClose(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setSaving(false); }
+  };
+  const parsed = Number(amount.replace(/[^\d-]/g, ''));
+  return <form className="mt-4 space-y-3 border-t border-zinc-100 pt-4" onSubmit={(e) => { e.preventDefault(); void save({ month: openingMonth, amount: parsed }); }}>
+    <div className="grid sm:grid-cols-2 gap-3">
+      <label className="text-xs"><span className="block text-[10px] text-zinc-500 mb-1">Mes desde el que se arrastra</span><input type="month" required value={openingMonth} min="2020-01" max="2100-12" onChange={(e) => setOpeningMonth(e.target.value)} className={inputClass} /></label>
+      <label className="text-xs"><span className="block text-[10px] text-zinc-500 mb-1">Saldo en la cuenta al empezar ese mes (Gs.)</span><input inputMode="numeric" required autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Ej.: 1500000" className={inputClass} /></label>
+    </div>
+    {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+    <div className="flex flex-wrap gap-2"><button type="submit" disabled={saving || !amount.trim() || !Number.isFinite(parsed)} className={primaryClass}>{saving ? 'Guardando…' : 'Guardar saldo'}</button><button type="button" className={secondaryClass} onClick={onClose}>Cancelar</button>{initial && <button type="button" disabled={saving} className={secondaryClass} onClick={() => void save(null)}>Quitar saldo</button>}</div>
+  </form>;
 }
 
 function download(contents: string, name: string) {
@@ -36,8 +60,11 @@ export function ErpPanel(props: ErpPanelProps) {
   const [view, setView] = useState<'summary' | 'sales' | 'expenses' | 'costs' | 'import'>('summary');
   const [query, setQuery] = useState(''); const [status, setStatus] = useState('todos'); const [type, setType] = useState('todos');
   const [page, setPage] = useState(1); const [saleForm, setSaleForm] = useState<Sale | null>(null); const [expenseForm, setExpenseForm] = useState<Expense | null>(null);
-  const [message, setMessage] = useState(''); const [conversions, setConversions] = useState(false);
+  const [message, setMessage] = useState(''); const [conversions, setConversions] = useState(false); const [openingForm, setOpeningForm] = useState(false);
   const summary = useMemo(() => erpSummary(sales, expenses), [sales, expenses]);
+  const opening = props.cashOpening ?? null;
+  const balance = cashBalance(opening, month, props.previousFlow ?? null, summary.cashFlow);
+  const openingLabel = opening ? new Date(`${opening.month}-15T12:00:00Z`).toLocaleDateString('es-PY', { month: 'long', year: 'numeric', timeZone: 'America/Asuncion' }) : '';
   const sizes = useMemo(() => recipeSizes(recipe), [recipe]);
   const pendingSizes = useMemo(() => sizes.filter((size) => packagingMissing(recipe, size)), [recipe, sizes]);
   const text = query.toLocaleLowerCase().trim();
@@ -81,7 +108,17 @@ export function ErpPanel(props: ErpPanelProps) {
       {summary.missingCosts > 0 && <p className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800">Hay {summary.missingCosts} ventas sin costo completo. Completalas para calcular la ganancia del período.</p>}
       <div className="grid lg:grid-cols-2 gap-5">
         {breakdown(`Resultado de ${selectedMonth}`, [['Ventas de productos (con descuentos)', summary.revenue], ['Costo de mercadería vendida', summary.productCost], ['Margen delivery (cobrado − real)', summary.deliveryMargin], ['Margen de ventas (incluye comisiones)', summary.grossProfit], ['Gastos operativos', summary.operating], ['Ganancia neta del período', summary.netProfit]])}
-        {breakdown('Movimientos y flujo de caja', [['Compras de mercadería / insumos', summary.merchandise], ['Inversiones / equipamiento', summary.investment], ['Retiros de socios', summary.withdrawals], ['Gastos pendientes de pago', summary.payable], ['Flujo de caja del período', summary.cashFlow]], 'Flujo = cobros − delivery real − comisiones − gastos pagados. Es el movimiento del período, sin saldo inicial. Las compras de insumos no vuelven a descontarse de la ganancia, que ya incluye el costo vendido.')}
+        <section className="bg-white rounded-xl border border-zinc-200 p-5"><h3 className="font-semibold text-sm">Movimientos y flujo de caja</h3><div className="mt-4 divide-y divide-zinc-100 text-xs">
+          {balance && <div className="flex justify-between gap-3 py-3"><span className="text-zinc-500">Saldo inicial de caja <span className="text-zinc-400">(viene del mes anterior)</span></span><strong className="tabular-nums whitespace-nowrap">{money(balance.start)}</strong></div>}
+          {([['Compras de mercadería / insumos', summary.merchandise], ['Inversiones / equipamiento', summary.investment], ['Retiros de socios', summary.withdrawals], ['Gastos pendientes de pago', summary.payable], ['Flujo de caja del mes', summary.cashFlow]] as const).map(([label, value]) => <div key={label} className="flex justify-between gap-3 py-3"><span className="text-zinc-500">{label}</span><strong className={`tabular-nums whitespace-nowrap ${value < 0 ? 'text-red-600' : ''}`}>{money(value)}</strong></div>)}
+          {balance && <div className="flex justify-between gap-3 py-3 font-semibold"><span>Saldo final de caja <span className="font-normal text-zinc-400">(pasa al mes siguiente)</span></span><strong className={`tabular-nums whitespace-nowrap ${balance.end < 0 ? 'text-red-600' : ''}`}>{money(balance.end)}</strong></div>}
+        </div>
+        {opening && !balance && props.previousFlow !== null && <p className="text-[11px] text-zinc-500 mt-3">El saldo se arrastra desde {openingLabel}. Este mes es anterior.</p>}
+        {opening && props.previousFlow === null && <p className="text-[11px] text-zinc-500 mt-3">Calculando saldo…</p>}
+        <p className="text-[11px] text-zinc-400 mt-3 leading-relaxed">Flujo = cobros − delivery real − comisiones − gastos pagados (incluye compras, inversiones y retiros). {opening ? `Saldo final = saldo inicial + flujo del mes. El saldo arranca en ${openingLabel} con ${money(opening.amount)}.` : 'Cargá una vez el saldo de la cuenta para que el saldo final de cada mes pase al siguiente.'} La ganancia neta es del mes y no se arrastra.</p>
+        {props.onSaveOpening && !openingForm && <button type="button" className={`${secondaryClass} mt-3`} onClick={() => setOpeningForm(true)}>{opening ? 'Cambiar saldo inicial' : 'Cargar saldo inicial'}</button>}
+        {props.onSaveOpening && openingForm && <OpeningForm initial={opening} month={month} onSave={props.onSaveOpening} onClose={() => setOpeningForm(false)} />}
+        </section>
       </div>
       <div className="grid lg:grid-cols-2 gap-5"><section className="bg-white rounded-xl border border-zinc-200 p-5"><h3 className="font-semibold text-sm mb-4">Fragancias más vendidas</h3>{ranking.length ? <div className="space-y-4">{ranking.map(([code, item], index) => <div key={code} className="flex gap-3 items-center"><span className="w-7 h-7 rounded-full bg-aura-ivory text-aura-gold-deep text-xs flex justify-center items-center">{index + 1}</span><div className="flex-1 min-w-0"><p className="text-xs font-medium truncate">{item.name}</p><p className="text-[10px] text-zinc-400">{code}</p></div><span className="text-xs font-semibold">{item.units} un.</span></div>)}</div> : <p className="text-xs text-zinc-400 py-5">Las fragancias aparecerán al registrar ventas.</p>}</section><section className="bg-white rounded-xl border border-zinc-200 p-5"><h3 className="font-semibold text-sm mb-3">Empezá a gestionar desde acá</h3><p className="text-xs text-zinc-500 leading-relaxed">Registrá ventas de WhatsApp, mostrador o mayoristas con sus precios reales. Los nuevos pedidos web entran automáticamente en caja cuando los confirmás en Pedidos. Revisá después el delivery y las comisiones.</p><div className="flex flex-wrap gap-2 mt-4"><button className={primaryClass} onClick={newSale}><Plus size={15} /> Registrar venta</button><button className={secondaryClass} onClick={newExpense}><Plus size={15} /> Registrar gasto</button></div><p className="text-[11px] text-zinc-400 mt-4">La caja muestra los registros guardados en el ERP. Podés revisar e incorporar la copia de Google Sheets en Historial.</p></section></div>
       {!props.cajaOnly && <><button className="text-xs text-zinc-500 underline" onClick={() => setConversions(!conversions)}>{conversions ? 'Cerrar conversiones de Meta' : 'Herramienta de conversiones de Meta'}</button>{conversions && <div className="bg-white border border-zinc-200 rounded-xl p-5"><p className="text-xs text-amber-800 mb-4">Solo envía conversiones a Meta, sin crear registros de caja. Evitá repetir conversiones de pedidos web ya confirmados.</p><AdminConversions /></div>}</>}
@@ -122,6 +159,29 @@ export default function AdminSales({ cajaOnly = false }: { cajaOnly?: boolean })
   const [costs, setCosts] = useState(INITIAL_COSTS); const [recipe, setRecipe] = useState(INITIAL_RECIPE);
   const [loaded, setLoaded] = useState({ month: '', sales: false, expenses: false, configuration: false });
   const [periodError, setPeriodError] = useState(''); const [configurationError, setConfigurationError] = useState('');
+  const [cashOpening, setCashOpening] = useState<CashOpening | null>(null); const [openingLoaded, setOpeningLoaded] = useState(false);
+  const [previousFlow, setPreviousFlow] = useState<{ key: string; flow: number } | null>(null);
+  useEffect(() => {
+    let cancelled = false; let unsubscribe: (() => void) | undefined;
+    const fail = (e: Error) => { if (!cancelled) setConfigurationError(e.message); };
+    void subscribeCashOpening((value) => { if (!cancelled) { setCashOpening(value); setOpeningLoaded(true); } }, fail)
+      .then((stop) => { if (cancelled) stop(); else unsubscribe = stop; }).catch((e) => fail(e instanceof Error ? e : new Error(String(e))));
+    return () => { cancelled = true; unsubscribe?.(); };
+  }, []);
+  // Flujo de los meses entre el saldo inicial y el mes anterior al elegido: da el saldo con que arranca el mes.
+  const flowKey = cashOpening && month > cashOpening.month ? `${cashOpening.month}|${month}` : '';
+  useEffect(() => {
+    if (!flowKey) return;
+    let cancelled = false; let unsubscribe: (() => void) | undefined;
+    const [startMonth, current] = flowKey.split('|');
+    const [year, m] = current.split('-').map(Number);
+    const to = new Date(Date.UTC(year, m - 1, 0)).toISOString().slice(0, 10);
+    const fail = (e: Error) => { if (!cancelled) setPeriodError(e.message); };
+    void subscribeCashFlow(`${startMonth}-01`, to, (flow) => { if (!cancelled) setPreviousFlow({ key: flowKey, flow }); }, fail)
+      .then((stop) => { if (cancelled) stop(); else unsubscribe = stop; }).catch((e) => fail(e instanceof Error ? e : new Error(String(e))));
+    return () => { cancelled = true; unsubscribe?.(); };
+  }, [flowKey]);
+  const previous = !cashOpening ? null : !flowKey ? 0 : previousFlow?.key === flowKey ? previousFlow.flow : null;
   // La receta no depende del mes. No volver a leerla al cambiar el período.
   useEffect(() => {
     let cancelled = false; let unsubscribe: (() => void) | undefined;
@@ -144,5 +204,5 @@ export default function AdminSales({ cajaOnly = false }: { cajaOnly?: boolean })
     void attach(subscribeExpenses(from, to, (data) => { if (!cancelled) { setExpenses(data); ready('expenses'); } }, fail));
     return () => { cancelled = true; subscriptions.forEach((unsubscribe) => unsubscribe()); };
   }, [month]);
-  return <ErpPanel sales={sales} expenses={expenses} costs={costs} recipe={recipe} products={products} prices={{ ...recipe.prices, '10 ML': settings.price10, '30 ML': settings.price30, '50 ML': settings.price50 }} month={month} setMonth={setMonth} loading={loaded.month !== month || !loaded.sales || !loaded.expenses || !loaded.configuration} error={periodError || configurationError} onSaveSale={saveSale} onSaveExpense={saveExpense} onSaveRecipe={saveCostRecipe} onImport={cajaOnly ? undefined : importLedger} cajaOnly={cajaOnly} />;
+  return <ErpPanel sales={sales} expenses={expenses} costs={costs} recipe={recipe} products={products} prices={{ ...recipe.prices, '10 ML': settings.price10, '30 ML': settings.price30, '50 ML': settings.price50 }} month={month} setMonth={setMonth} loading={loaded.month !== month || !loaded.sales || !loaded.expenses || !loaded.configuration || !openingLoaded} error={periodError || configurationError} onSaveSale={saveSale} onSaveExpense={saveExpense} onSaveRecipe={saveCostRecipe} onImport={cajaOnly ? undefined : importLedger} cajaOnly={cajaOnly} cashOpening={cashOpening} previousFlow={previous} onSaveOpening={cajaOnly ? undefined : saveCashOpening} />;
 }

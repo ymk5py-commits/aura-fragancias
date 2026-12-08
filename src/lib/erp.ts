@@ -115,6 +115,7 @@ export function erpSummary(sales: Sale[], expenses: Expense[]) {
     receivable: totals.reduce((s, t) => s + t.balance, 0),
     productCost: totals.reduce((s, t) => s + t.productCost, 0),
     deliveryMargin: totals.reduce((s, t) => s + t.deliveryDifference, 0),
+    otherCosts: active.reduce((s, sale) => s + sale.otherCosts, 0),
     grossProfit, operating, netProfit: grossProfit == null ? null : grossProfit - operating,
     merchandise: sum('Mercadería'), investment: sum('Inversión'), withdrawals: sum('Retiro'),
     cashFlow: collected - saleCashCosts - paid.reduce((s, e) => s + e.amount, 0),

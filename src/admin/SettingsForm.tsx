@@ -163,11 +163,11 @@ const SettingsForm: React.FC = () => {
         <div className="grid sm:grid-cols-2 gap-4">
           <label className="block">
             <span className={labelCls}>Banco</span>
-            <input value={form.bankName} onChange={(e) => set('bankName', e.target.value)} className={inputCls} placeholder="Banco Continental" />
+            <input value={form.bankName} onChange={(e) => set('bankName', e.target.value)} className={inputCls} placeholder="Banco Familiar" />
           </label>
           <label className="block">
             <span className={labelCls}>Nº de cuenta</span>
-            <input value={form.bankAccount} onChange={(e) => set('bankAccount', e.target.value)} className={inputCls} placeholder="140071981901" />
+            <input value={form.bankAccount} onChange={(e) => set('bankAccount', e.target.value)} className={inputCls} placeholder="0-16927469" />
           </label>
           <label className="block">
             <span className={labelCls}>Titular</span>
@@ -179,7 +179,7 @@ const SettingsForm: React.FC = () => {
           </label>
           <label className="block">
             <span className={labelCls}>Alias</span>
-            <input value={form.bankAlias} onChange={(e) => set('bankAlias', e.target.value)} className={inputCls} placeholder="0993347658" />
+            <input value={form.bankAlias} onChange={(e) => set('bankAlias', e.target.value)} className={inputCls} placeholder="4673382" />
           </label>
         </div>
       </Section>

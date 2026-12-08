@@ -46,11 +46,11 @@ export const DEFAULT_SETTINGS: SiteSettings = {
   price10: 30000,
   price30: 70000,
   price50: 120000,
-  bankName: 'Banco Continental',
-  bankAccount: '140071981901',
+  bankName: 'Banco Familiar',
+  bankAccount: '0-16927469',
   bankHolder: 'Yohana Morales',
   bankCi: '4673382',
-  bankAlias: '0993347658',
+  bankAlias: '4673382',
 };
 
 // ============================================================

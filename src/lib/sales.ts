@@ -108,9 +108,26 @@ export function saleTotals(sale: Pick<Sale, 'items' | 'discount' | 'deliveryChar
   };
 }
 
+/** Fecha real AAAA-MM-DD (rechaza 2026-02-30). */
+function isDay(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T12:00:00Z`)) && new Date(`${value}T12:00:00Z`).toISOString().slice(0, 10) === value;
+}
+
+/** Cobra el saldo de una venta pendiente el día `paidAt`: ese monto cuenta en la caja de ese mes. */
+export function markPaid(sale: Sale, paidAt: string, paymentMethod: string): Sale {
+  const total = saleTotals(sale).total;
+  const paidAmount = Math.max(0, total - sale.collected);
+  return { ...sale, status: 'pagada', collected: total, paymentMethod, paidAt: paidAmount ? paidAt : null, paidAmount };
+}
+
+/** Vuelve a dejar pendiente una venta pagada otro día: queda solo la seña y se borra el pago. */
+export function reopenSale(sale: Sale): Sale {
+  return { ...sale, status: 'pendiente', collected: sale.collected - (sale.paidAmount ?? 0), paidAt: null, paidAmount: 0 };
+}
+
 export function validateSale(sale: Sale): string | null {
   if (!sale.id || sale.id.includes('/')) return 'La venta necesita un identificador válido.';
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(sale.date) || !Number.isFinite(Date.parse(`${sale.date}T12:00:00Z`)) || new Date(`${sale.date}T12:00:00Z`).toISOString().slice(0, 10) !== sale.date) return 'Revisá la fecha de la venta.';
+  if (!isDay(sale.date)) return 'Revisá la fecha de la venta.';
   if (!['pagada', 'pendiente', 'anulada'].includes(sale.status) || !SALE_CHANNELS.includes(sale.channel)) return 'Revisá el estado y el canal de la venta.';
   if (sale.customer.length > 120 || sale.phone.length > 40 || sale.notes.length > 2000) return 'El cliente, teléfono o las notas son demasiado largos.';
   if (!PAYMENT_METHODS.includes(sale.paymentMethod)) return 'Elegí una forma de pago.';
@@ -129,6 +146,14 @@ export function validateSale(sale: Sale): string | null {
   if (sale.discount > totals.subtotal) return 'El descuento no puede superar el importe de las fragancias.';
   if (sale.collected > totals.total) return 'El cobro no puede superar el total de la venta.';
   if (sale.status === 'pagada' && sale.collected !== totals.total) return 'Una venta pagada debe tener el total cobrado.';
+  if (sale.status === 'pendiente' && !sale.customer.trim()) return 'Para dejarla pendiente, cargá el nombre de la clienta.';
+  const paidAmount = sale.paidAmount ?? 0;
+  if (sale.paidAt != null) {
+    if (sale.status === 'pendiente') return 'Una venta pendiente no tiene fecha de pago: marcala pagada o borrá el pago.';
+    if (typeof sale.paidAt !== 'string' || !isDay(sale.paidAt)) return 'Revisá la fecha del pago.';
+    if (sale.paidAt < sale.date) return 'La fecha del pago no puede ser anterior a la venta.';
+  }
+  if (!Number.isSafeInteger(paidAmount) || paidAmount < 0 || paidAmount > sale.collected || (sale.paidAt == null) !== (paidAmount === 0)) return 'Revisá el monto del pago.';
   return null;
 }
 

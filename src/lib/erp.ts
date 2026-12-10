@@ -98,7 +98,17 @@ export function validateExpense(expense: Expense) {
   return null;
 }
 
-export function erpSummary(sales: Sale[], expenses: Expense[]) {
+/**
+ * Lo que entró a la caja en un período: lo cobrado de las ventas del período menos lo que se pagó otro día
+ * (la seña queda en el mes de la venta) más los pagos recibidos en el período (`payments`: ventas con paidAt en él).
+ * Una venta vendida y pagada en el mismo período está en las dos listas y cuenta una sola vez.
+ */
+function cashIn(sales: Pick<Sale, 'status' | 'collected' | 'paidAmount'>[], payments: Pick<Sale, 'status' | 'paidAmount'>[]) {
+  return sales.filter((s) => s.status !== 'anulada').reduce((sum, s) => sum + s.collected - (s.paidAmount ?? 0), 0)
+    + payments.filter((s) => s.status !== 'anulada').reduce((sum, s) => sum + (s.paidAmount ?? 0), 0);
+}
+
+export function erpSummary(sales: Sale[], expenses: Expense[], payments: Pick<Sale, 'status' | 'paidAmount'>[] = []) {
   const active = sales.filter((s) => s.status !== 'anulada');
   const totals = active.map(saleTotals);
   const exp = expenses.filter((e) => e.status !== 'anulado');
@@ -107,7 +117,7 @@ export function erpSummary(sales: Sale[], expenses: Expense[]) {
   const costsComplete = totals.every((t) => t.costsComplete);
   const grossProfit = costsComplete ? totals.reduce((s, t) => s + (t.profit || 0), 0) : null;
   const operating = sum('Operativo');
-  const collected = active.reduce((s, sale) => s + sale.collected, 0);
+  const collected = cashIn(sales, payments);
   const saleCashCosts = active.reduce((s, sale) => s + sale.deliveryActual + sale.otherCosts, 0);
   return {
     count: active.length, units: totals.reduce((s, t) => s + t.units, 0),
@@ -134,9 +144,13 @@ export function validateCashOpening(opening: CashOpening) {
 }
 
 /** Flujo de caja de movimientos sueltos: cobros − delivery real − comisiones − gastos pagados. Igual que erpSummary().cashFlow. */
-export function cashFlowOf(sales: Pick<Sale, 'status' | 'collected' | 'deliveryActual' | 'otherCosts'>[], expenses: Pick<Expense, 'status' | 'amount'>[]) {
+export function cashFlowOf(
+  sales: Pick<Sale, 'status' | 'collected' | 'deliveryActual' | 'otherCosts' | 'paidAmount'>[],
+  expenses: Pick<Expense, 'status' | 'amount'>[],
+  payments: Pick<Sale, 'status' | 'paidAmount'>[] = [],
+) {
   const active = sales.filter((s) => s.status !== 'anulada');
-  return active.reduce((sum, s) => sum + s.collected - s.deliveryActual - s.otherCosts, 0)
+  return cashIn(sales, payments) - active.reduce((sum, s) => sum + s.deliveryActual + s.otherCosts, 0)
     - expenses.filter((e) => e.status === 'pagado').reduce((sum, e) => sum + e.amount, 0);
 }
 

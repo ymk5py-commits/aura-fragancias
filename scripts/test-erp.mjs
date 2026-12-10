@@ -194,3 +194,54 @@ test('cash balance carries the final balance of each month into the next one', (
   assert.equal(erp.validateCashOpening({ month: '2026-10', amount: 1.5 }), 'El saldo debe ser un número entero.');
   assert.equal(erp.validateCashOpening({ month: '2026-10', amount: -5000 }), null);
 });
+
+// ---------------------------------------------------------------- ventas que se pagan otro día
+const pendiente = { ...sale, status: 'pendiente', collected: 20000 };
+test('markPaid registra el saldo como pago del día', () => {
+  const paid = sales.markPaid(pendiente, '2026-11-05', 'Efectivo');
+  assert.deepEqual([paid.status, paid.collected, paid.paidAmount, paid.paidAt, paid.paymentMethod], ['pagada', 102000, 82000, '2026-11-05', 'Efectivo']);
+  assert.equal(sales.validateSale(paid), null);
+  assert.equal(pendiente.status, 'pendiente', 'no modifica la venta original');
+  const sinSaldo = sales.markPaid({ ...pendiente, collected: 102000 }, '2026-11-05', 'Efectivo');
+  assert.deepEqual([sinSaldo.paidAt, sinSaldo.paidAmount], [null, 0]);
+});
+test('reopenSale devuelve la seña y borra el pago', () => {
+  const reopened = sales.reopenSale(sales.markPaid(pendiente, '2026-11-05', 'Efectivo'));
+  assert.deepEqual([reopened.status, reopened.collected, reopened.paidAt, reopened.paidAmount], ['pendiente', 20000, null, 0]);
+  assert.equal(sales.validateSale(reopened), null);
+});
+test('validateSale: reglas de la venta pendiente y del pago', () => {
+  assert.equal(sales.validateSale(sale), null, 'una venta de siempre, sin campos nuevos');
+  assert.equal(sales.validateSale(pendiente), null);
+  assert.equal(sales.validateSale({ ...pendiente, customer: '  ' }), 'Para dejarla pendiente, cargá el nombre de la clienta.');
+  assert.match(sales.validateSale({ ...pendiente, paidAt: '2026-11-05', paidAmount: 1000 }), /pendiente/);
+  const paid = sales.markPaid(pendiente, '2026-11-05', 'Efectivo');
+  assert.equal(sales.validateSale({ ...paid, paidAt: '2026-10-03' }), 'La fecha del pago no puede ser anterior a la venta.');
+  assert.match(sales.validateSale({ ...paid, paidAt: '2026-11-31' }), /fecha del pago/);
+  assert.match(sales.validateSale({ ...paid, paidAmount: 102001 }), /monto del pago/);
+  assert.match(sales.validateSale({ ...paid, paidAmount: 0 }), /monto del pago/);
+  assert.match(sales.validateSale({ ...sale, paidAmount: 5000 }), /monto del pago/);
+});
+test('cashFlowOf reparte el cobro entre el mes de la venta y el del pago', () => {
+  const paid = sales.markPaid(pendiente, '2026-11-05', 'Efectivo');
+  assert.equal(erp.cashFlowOf([paid], []), 20000 - 10900 - 500, 'octubre: solo la seña');
+  assert.equal(erp.cashFlowOf([], [], [paid]), 82000, 'noviembre: el pago');
+});
+test('una venta vendida y pagada el mismo mes cuenta una sola vez', () => {
+  const paid = sales.markPaid({ ...pendiente, date: '2026-11-02' }, '2026-11-05', 'Efectivo');
+  assert.equal(erp.cashFlowOf([paid], [], [paid]), 102000 - 10900 - 500);
+  assert.equal(erp.erpSummary([paid], [], [paid]).collected, 102000);
+});
+test('una venta anulada no suma caja ni como venta ni como pago', () => {
+  const anulada = { ...sales.markPaid(pendiente, '2026-11-05', 'Efectivo'), status: 'anulada' };
+  assert.equal(erp.cashFlowOf([anulada], [], [anulada]), 0);
+  assert.equal(erp.erpSummary([anulada], [], [anulada]).collected, 0);
+});
+test('erpSummary cuenta en Cobrado la seña del mes y los pagos recibidos en el mes', () => {
+  const paid = sales.markPaid(pendiente, '2026-11-05', 'Efectivo');
+  const octubre = erp.erpSummary([paid], []);
+  assert.equal(octubre.collected, 20000);
+  assert.equal(octubre.cashFlow, erp.cashFlowOf([paid], []));
+  const noviembre = erp.erpSummary([], [], [paid]);
+  assert.deepEqual([noviembre.collected, noviembre.cashFlow, noviembre.count, noviembre.revenue], [82000, 82000, 0, 0]);
+});

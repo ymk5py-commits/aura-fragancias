@@ -86,7 +86,11 @@ export function ErpPanel(props: ErpPanelProps) {
   const newExpense = () => setExpenseForm({ id: `GASTO-${crypto.randomUUID()}`, date: paraguayDate(), type: 'Operativo', category: '', description: '', payee: '', amount: 0, paymentMethod: 'Transferencia', status: 'pagado', notes: '' });
   const saveWithNotice = async (kind: 'sale' | 'expense', data: Sale | Expense) => {
     if (kind === 'sale') await props.onSaveSale(data as Sale); else await props.onSaveExpense(data as Expense);
-    setMessage(`${kind === 'sale' ? 'Venta guardada' : 'Gasto guardado'}. ${data.date.slice(0, 7) !== month ? `Registrado en ${data.date.slice(0, 7)}; cambiá el período para verlo.` : 'El resumen se actualiza automáticamente.'}`);
+    const paidAt = kind === 'sale' ? (data as Sale).paidAt : null;
+    const where = data.date.slice(0, 7) === month ? 'El resumen se actualiza automáticamente.'
+      : paidAt?.slice(0, 7) === month ? `La venta es de ${data.date.slice(0, 7)}; el cobro suma en la caja de este mes.`
+      : `Registrado en ${data.date.slice(0, 7)}; cambiá el período para verlo.`;
+    setMessage(`${kind === 'sale' ? 'Venta guardada' : 'Gasto guardado'}. ${where}`);
   };
   const markPaidWithNotice = async (sale: Sale, paidAt: string, method: string) => {
     await props.onSaveSale(markPaid(sale, paidAt, method));

@@ -47,7 +47,7 @@ function saleToRow(sale: Sale): Row {
   return {
     date: sale.date, customer: sale.customer, phone: sale.phone, channel: sale.channel, payment_method: sale.paymentMethod,
     status: sale.status, items: sale.items, discount: sale.discount, delivery_charged: sale.deliveryCharged,
-    delivery_actual: sale.deliveryActual, other_costs: sale.otherCosts, collected: sale.collected, notes: sale.notes,
+    delivery_actual: sale.deliveryActual, other_costs: sale.otherCosts, collected: sale.collected, paid_at: sale.paidAt ?? null, paid_amount: sale.paidAmount ?? 0, notes: sale.notes,
     source_order_id: sale.sourceOrderId ?? null, source_order_code: sale.sourceOrderCode ?? null,
   };
 }

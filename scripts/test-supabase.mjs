@@ -78,6 +78,7 @@ before(async () => {
   await db.query("do $$ begin create role aura_server login bypassrls; exception when duplicate_object then null; end $$; grant usage on schema public to aura_server");
   await db.query(readFileSync('supabase/migrations/004_cerrar_sesiones.sql', 'utf8'));
   await db.query(readFileSync('supabase/migrations/005_cuentas_caja.sql', 'utf8'));
+  await db.query(readFileSync('supabase/migrations/006_ventas_pendientes.sql', 'utf8'));
   await db.query("insert into public.products (id, code, name, visible) values ('A01','A01','Visible',true), ('H01','H01','Oculto',false)");
   await db.query("insert into public.settings (id, data) values ('site', '{\"price30\":70000}')");
 });
@@ -159,6 +160,7 @@ test('cuenta de Caja: lee ventas, gastos y costos; no lee nada más ni escribe d
   await insert(db, 'sales', { id: 'para-caja', date: '2026-10-04', channel: 'Web', payment_method: 'Efectivo', status: 'pagada', items: [{ code: 'A' }] });
   for (const table of ['sales', 'expenses', 'sales_config']) await caja((c) => c.query(`select * from public.${table}`)); // no lanza
   assert.equal((await caja((c) => c.query('select * from public.sales'))).rows.length, 1);
+  assert.equal((await caja((c) => c.query('select paid_at, paid_amount from public.sales'))).rows.length, 1);
   for (const table of ['erp_imports', 'gift_cards', 'gift_card_redemptions', 'gift_card_payments', 'orders', 'incidents']) {
     const result = await caja((c) => c.query(`select * from public.${table}`)).catch((error) => ({ rows: [], denied: error.message }));
     assert.equal(result.rows.length, 0, `la Caja lee ${table}`);
@@ -208,6 +210,24 @@ test('caja: valida importes y textos y no guarda ventas inválidas', async () =>
   await assert.rejects(run('saveSale', { sale: { ...venta, id: 'bad-2', notes: 'x'.repeat(2001) } }));
   await assert.rejects(run('saveSale', { sale: { ...venta, id: 'bad id!' } }), /inválida/);
   assert.equal(await count('sales', "id like 'bad%'"), 0);
+});
+test('caja: una venta pagada otro día guarda la fecha y el monto del pago', async () => {
+  await run('saveSale', { sale: { ...venta, id: 'p1', date: '2026-10-20', status: 'pagada', collected: 70000, paidAt: '2026-11-02', paidAmount: 50000 } });
+  const row = await one("select paid_at::text as paid_at, paid_amount from public.sales where id = 'p1'");
+  assert.deepEqual([row.paid_at, row.paid_amount], ['2026-11-02', 50000]);
+  const leida = await saleAsClient('p1');
+  assert.deepEqual([leida.paidAt, leida.paidAmount], ['2026-11-02', 50000]);
+  await run('saveSale', { sale: { ...venta, id: 'p2' } });
+  assert.deepEqual(Object.values(await one("select paid_at, paid_amount from public.sales where id = 'p2'")), [null, 0]);
+});
+test('caja: la base rechaza pagos incoherentes', async () => {
+  const fila = { date: '2026-10-20', channel: 'Web', payment_method: 'Efectivo', status: 'pagada', items: [{ code: 'A' }], collected: 70000 };
+  await assert.rejects(insert(db, 'sales', { id: 'bad-p1', ...fila, paid_at: '2026-11-02', paid_amount: 0 }), /sales_paid_check/, 'fecha sin monto');
+  await assert.rejects(insert(db, 'sales', { id: 'bad-p2', ...fila, paid_amount: 1000 }), /sales_paid_check/, 'monto sin fecha');
+  await assert.rejects(insert(db, 'sales', { id: 'bad-p3', ...fila, paid_at: '2026-11-02', paid_amount: 80000 }), /sales_paid_check/, 'pago mayor a lo cobrado');
+  await assert.rejects(insert(db, 'sales', { id: 'bad-p4', ...fila, status: 'pendiente', paid_at: '2026-11-02', paid_amount: 1000 }), /sales_paid_check/, 'pendiente con pago');
+  await assert.rejects(insert(db, 'sales', { id: 'bad-p5', ...fila, paid_at: '2026-10-19', paid_amount: 1000 }), /sales_paid_check/, 'pago antes de la venta');
+  assert.equal(await count('sales', "id like 'bad-p%'"), 0);
 });
 test('caja: evita sobrescribir una edición más reciente', async () => {
   const original = await saleAsClient('s1');

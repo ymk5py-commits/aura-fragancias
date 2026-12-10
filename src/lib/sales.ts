@@ -73,6 +73,10 @@ export interface Sale {
   deliveryActual: number;
   otherCosts: number;
   collected: number;
+  /** Día en que se pagó una venta que había quedado pendiente. Lo que entró ese día cuenta en ese mes. */
+  paidAt?: string | null;
+  /** Lo que se cobró en paidAt (el resto de collected es la seña, del día de la venta). */
+  paidAmount?: number;
   notes: string;
   sourceOrderId?: string;
   sourceOrderCode?: string;

@@ -260,3 +260,12 @@ test('saleToSave: el formulario registra el pago con su fecha y respeta la seña
   assert.deepEqual([normal.collected, normal.paidAt ?? null, normal.paidAmount ?? 0], [102000, null, 0], 'una venta pagada en el día no lleva fecha de pago');
   assert.equal(sales.saleToSave(pendiente, pendiente, '2026-11-05'), pendiente);
 });
+test('una venta pendiente tiene que tener saldo por cobrar', () => {
+  assert.equal(sales.validateSale({ ...pendiente, collected: 102000 }), 'Una venta pendiente tiene que tener saldo por cobrar: corregí la seña.');
+  assert.equal(sales.validateSale({ ...pendiente, collected: 101999 }), null);
+});
+test('la fecha del pago no puede ser futura', () => {
+  const paid = sales.markPaid(pendiente, '2099-01-05', 'Efectivo');
+  assert.equal(sales.validateSale(paid), 'La fecha del pago no puede ser futura.');
+  assert.equal(sales.validateSale(sales.markPaid(pendiente, sales.paraguayDate(), 'Efectivo')), null, 'hoy vale');
+});

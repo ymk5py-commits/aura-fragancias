@@ -22,7 +22,7 @@ function MarkPaidForm({ sale, onConfirm, onCancel }: { sale: Sale; onConfirm: (p
     catch (e) { setError(e instanceof Error ? e.message : 'No se pudo marcar como pagada.'); setBusy(false); }
   };
   return <form onSubmit={submit} className="mt-3 grid gap-3 rounded-lg bg-zinc-50 p-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end">
-    <label className="block text-xs"><span className="block text-[11px] text-zinc-500 mb-1">Fecha del pago</span><input className={inputClass} type="date" required min={sale.date} value={date} onChange={(e) => setDate(e.target.value)} /></label>
+    <label className="block text-xs"><span className="block text-[11px] text-zinc-500 mb-1">Fecha del pago</span><input className={inputClass} type="date" required min={sale.date} max={today} value={date} onChange={(e) => setDate(e.target.value)} /></label>
     <label className="block text-xs"><span className="block text-[11px] text-zinc-500 mb-1">Forma de pago</span><select className={inputClass} value={method} onChange={(e) => setMethod(e.target.value)}>{PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}</select></label>
     <button type="submit" disabled={busy || !date} className={primaryClass}>{busy ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}Confirmar pago</button>
     <button type="button" disabled={busy} className={secondaryClass} onClick={onCancel}>Cancelar</button>

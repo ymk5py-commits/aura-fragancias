@@ -164,11 +164,13 @@ export function validateSale(sale: Sale): string | null {
   if (sale.collected > totals.total) return 'El cobro no puede superar el total de la venta.';
   if (sale.status === 'pagada' && sale.collected !== totals.total) return 'Una venta pagada debe tener el total cobrado.';
   if (sale.status === 'pendiente' && !sale.customer.trim()) return 'Para dejarla pendiente, cargá el nombre de la clienta.';
+  if (sale.status === 'pendiente' && sale.collected >= totals.total) return 'Una venta pendiente tiene que tener saldo por cobrar: corregí la seña.';
   const paidAmount = sale.paidAmount ?? 0;
   if (sale.paidAt != null) {
     if (sale.status === 'pendiente') return 'Una venta pendiente no tiene fecha de pago: marcala pagada o borrá el pago.';
     if (typeof sale.paidAt !== 'string' || !isDay(sale.paidAt)) return 'Revisá la fecha del pago.';
     if (sale.paidAt < sale.date) return 'La fecha del pago no puede ser anterior a la venta.';
+    if (sale.paidAt > paraguayDate()) return 'La fecha del pago no puede ser futura.';
   }
   if (!Number.isSafeInteger(paidAmount) || paidAmount < 0 || paidAmount > sale.collected || (sale.paidAt == null) !== (paidAmount === 0)) return 'Revisá el monto del pago.';
   return null;

@@ -5,12 +5,13 @@ import { Download, Loader2, Pencil, Plus, Search, Wallet, BarChart3, Receipt, Fl
 import { useProducts } from '../context/ProductsContext';
 import { useSettings } from '../context/SettingsContext';
 import type { Perfume } from '../types';
-import { INITIAL_COSTS, paraguayDate, saleTotals, salesCsv, type Sale, type SaleSize } from '../lib/sales';
+import { INITIAL_COSTS, markPaid, paraguayDate, saleTotals, salesCsv, type Sale, type SaleSize } from '../lib/sales';
 import { EXPENSE_TYPES, INITIAL_RECIPE, cashBalance, erpSummary, expensesCsv, packagingMissing, recipeSizes, type CashOpening, type CostRecipe, type Expense } from '../lib/erp';
-import { saveSale, saveExpense, saveCostRecipe, saveCashOpening, subscribeCashFlow, subscribeCashOpening, subscribeSales, subscribeExpenses, subscribeSaleConfiguration, importLedger, loadImportSnapshot } from '../lib/salesService';
+import { saveSale, saveExpense, saveCostRecipe, saveCashOpening, subscribeCashFlow, subscribeCashOpening, subscribePendingSales, subscribeSalePayments, subscribeSales, subscribeExpenses, subscribeSaleConfiguration, importLedger, loadImportSnapshot } from '../lib/salesService';
 import { CostForm, ExpenseForm, SaleForm, inputClass, money, primaryClass, secondaryClass } from './ErpForms';
 import AdminConversions from './AdminConversions';
 import AdminImport from './AdminImport';
+import PendingSales from './PendingSales';
 import type { ImportRow } from '../lib/erpImport';
 
 export interface ErpPanelProps {
@@ -26,6 +27,10 @@ export interface ErpPanelProps {
   /** Flujo de caja desde el mes del saldo inicial hasta el mes anterior al elegido; null mientras carga. */
   previousFlow?: number | null;
   onSaveOpening?: (opening: CashOpening | null) => Promise<void>;
+  /** Ventas pendientes de pago de cualquier mes. */
+  pendingSales?: Sale[];
+  /** Ventas pagadas otro día con fecha de pago dentro del mes elegido: ese cobro suma en este mes. */
+  payments?: Sale[];
 }
 
 function OpeningForm({ initial, month, onSave, onClose }: { initial: CashOpening | null; month: string; onSave: (opening: CashOpening | null) => Promise<void>; onClose: () => void }) {
@@ -54,6 +59,7 @@ function download(contents: string, name: string) {
 }
 const statusStyle = (status: string) => ['pagada', 'pagado'].includes(status) ? 'bg-emerald-50 text-emerald-700' : status === 'pendiente' ? 'bg-amber-50 text-amber-700' : 'bg-zinc-100 text-zinc-500';
 const shortDate = (date: string) => date.split('-').reverse().join('/');
+const statusLabel = (status: string) => status === 'pendiente' ? 'pendiente de pago' : status;
 
 export function ErpPanel(props: ErpPanelProps) {
   const { sales, expenses, costs, recipe, products, prices, month, setMonth, loading, error } = props;
@@ -61,7 +67,9 @@ export function ErpPanel(props: ErpPanelProps) {
   const [query, setQuery] = useState(''); const [status, setStatus] = useState('todos'); const [type, setType] = useState('todos');
   const [page, setPage] = useState(1); const [saleForm, setSaleForm] = useState<Sale | null>(null); const [expenseForm, setExpenseForm] = useState<Expense | null>(null);
   const [message, setMessage] = useState(''); const [conversions, setConversions] = useState(false); const [openingForm, setOpeningForm] = useState(false);
-  const summary = useMemo(() => erpSummary(sales, expenses), [sales, expenses]);
+  const payments = props.payments; const pendingSales = props.pendingSales ?? [];
+  const summary = useMemo(() => erpSummary(sales, expenses, payments ?? []), [sales, expenses, payments]);
+  const owed = pendingSales.reduce((sum, sale) => sum + saleTotals(sale).balance, 0);
   const opening = props.cashOpening ?? null;
   const balance = cashBalance(opening, month, props.previousFlow ?? null, summary.cashFlow);
   const openingLabel = opening ? new Date(`${opening.month}-15T12:00:00Z`).toLocaleDateString('es-PY', { month: 'long', year: 'numeric', timeZone: 'America/Asuncion' }) : '';
@@ -79,6 +87,10 @@ export function ErpPanel(props: ErpPanelProps) {
   const saveWithNotice = async (kind: 'sale' | 'expense', data: Sale | Expense) => {
     if (kind === 'sale') await props.onSaveSale(data as Sale); else await props.onSaveExpense(data as Expense);
     setMessage(`${kind === 'sale' ? 'Venta guardada' : 'Gasto guardado'}. ${data.date.slice(0, 7) !== month ? `Registrado en ${data.date.slice(0, 7)}; cambiá el período para verlo.` : 'El resumen se actualiza automáticamente.'}`);
+  };
+  const markPaidWithNotice = async (sale: Sale, paidAt: string, method: string) => {
+    await props.onSaveSale(markPaid(sale, paidAt, method));
+    setMessage(`Venta de ${sale.customer} marcada como pagada. ${paidAt.slice(0, 7) === month ? 'El cobro suma en la caja de este mes.' : `El cobro cuenta en la caja de ${paidAt.slice(0, 7)}.`}`);
   };
   const ranking = useMemo(() => {
     const map = new Map<string, { name: string; units: number }>();
@@ -114,6 +126,7 @@ export function ErpPanel(props: ErpPanelProps) {
         { label: 'Gastos operativos', value: summary.operating, hint: 'Publicidad, servicios y funcionamiento' },
         { label: 'Ganancia neta', value: summary.netProfit, hint: 'Margen de ventas − gastos operativos', accent: true },
       ].map((card) => <section key={card.label} className={`rounded-xl border border-zinc-200 p-5 ${card.accent ? 'bg-aura-ink text-white border-aura-ink' : 'bg-white border-zinc-200'}`}><p className={`text-[10px] uppercase tracking-wider font-semibold ${card.accent ? 'text-white/50' : 'text-zinc-400'}`}>{card.label}</p><p className={`text-xl sm:text-2xl font-luxury font-semibold mt-3 tabular-nums ${card.accent ? 'text-aura-gold' : 'text-zinc-900'}`}>{money(card.value)}</p><p className={`text-[10px] mt-2 ${card.accent ? 'text-white/50' : 'text-zinc-500'}`}>{card.hint}</p></section>)}</div>
+      {pendingSales.length > 0 && <p className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800 flex flex-wrap items-center justify-between gap-2"><span>Por cobrar: {pendingSales.length} {pendingSales.length === 1 ? 'venta' : 'ventas'} pendientes de pago, <strong className="tabular-nums">{money(owed)}</strong> en total (de todos los meses).</span><button type="button" className="font-semibold underline min-h-11 sm:min-h-0" onClick={() => setView('sales')}>Ver ventas por cobrar</button></p>}
       {summary.missingCosts > 0 && <p className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800">Hay {summary.missingCosts} ventas sin costo completo. Completalas para calcular la ganancia del período.</p>}
       <div className="grid lg:grid-cols-2 gap-5">
         {breakdown(`Resultado de ${selectedMonth}`, [['Ventas de productos (con descuentos)', summary.revenue, 'add'], ['Costo de mercadería vendida', summary.productCost, 'sub'], ['Margen delivery (cobrado − real)', summary.deliveryMargin, 'add'], ...(summary.otherCosts ? [['Comisiones / otros costos', summary.otherCosts, 'sub'] as Line] : []), ['Margen de ventas', summary.grossProfit, 'subtotal'], ['Gastos operativos', summary.operating, 'sub'], ['Ganancia neta del período', summary.netProfit, 'total']])}
@@ -124,7 +137,7 @@ export function ErpPanel(props: ErpPanelProps) {
         </div>
         {opening && !balance && props.previousFlow !== null && <p className="text-[11px] text-zinc-500 mt-3">El saldo se arrastra desde {openingLabel}. Este mes es anterior.</p>}
         {opening && props.previousFlow === null && <p className="text-[11px] text-zinc-500 mt-3">Calculando saldo…</p>}
-        <p className="text-[11px] text-zinc-400 mt-3 leading-relaxed">Flujo = cobros − delivery real − comisiones − gastos pagados (incluye compras, inversiones y retiros). {opening ? `Saldo final = saldo inicial + flujo del mes. El saldo arranca en ${openingLabel} con ${money(opening.amount)}.` : 'Cargá una vez el saldo de la cuenta para que el saldo final de cada mes pase al siguiente.'} La ganancia neta es del mes y no se arrastra.</p>
+        <p className="text-[11px] text-zinc-400 mt-3 leading-relaxed">Flujo = cobros − delivery real − comisiones − gastos pagados (incluye compras, inversiones y retiros). Lo que se paga otro día cuenta en el mes del pago. {opening ? `Saldo final = saldo inicial + flujo del mes. El saldo arranca en ${openingLabel} con ${money(opening.amount)}.` : 'Cargá una vez el saldo de la cuenta para que el saldo final de cada mes pase al siguiente.'} La ganancia neta es del mes y no se arrastra.</p>
         {props.onSaveOpening && !openingForm && <button type="button" className={`${secondaryClass} mt-3`} onClick={() => setOpeningForm(true)}>{opening ? 'Cambiar saldo inicial' : 'Cargar saldo inicial'}</button>}
         {props.onSaveOpening && openingForm && <OpeningForm initial={opening} month={month} onSave={props.onSaveOpening} onClose={() => setOpeningForm(false)} />}
         </section>
@@ -133,11 +146,12 @@ export function ErpPanel(props: ErpPanelProps) {
       {!props.cajaOnly && <><button className="text-xs text-zinc-500 underline" onClick={() => setConversions(!conversions)}>{conversions ? 'Cerrar conversiones de Meta' : 'Herramienta de conversiones de Meta'}</button>{conversions && <div className="bg-white border border-zinc-200 rounded-xl p-5"><p className="text-xs text-amber-800 mb-4">Solo envía conversiones a Meta, sin crear registros de caja. Evitá repetir conversiones de pedidos web ya confirmados.</p><AdminConversions /></div>}</>}
     </>}
     {!loading && !error && (view === 'sales' || view === 'expenses') && <>
-      <div className="flex flex-col sm:flex-row gap-3 justify-between sm:items-center"><div><h3 className="font-luxury text-xl font-semibold">{view === 'sales' ? 'Registro de ventas' : 'Registro de gastos'}</h3><p className="text-xs text-zinc-400 mt-1">{rows} registros · {selectedMonth}</p></div><div className="flex flex-wrap gap-2"><div className="relative flex-1 min-w-40"><Search size={15} className="absolute top-3 left-3 text-zinc-400" /><input aria-label="Buscar en caja" className={`${inputClass} pl-9`} placeholder={view === 'sales' ? 'Cliente, fragancia, código…' : 'Categoría, proveedor, detalle…'} value={query} onChange={(e) => setQuery(e.target.value)} /></div>{view === 'sales' ? <select aria-label="Estado de ventas" className={`${inputClass} w-auto`} value={status} onChange={(e) => setStatus(e.target.value)}><option value="todos">Todos los estados</option><option value="pagada">Pagadas</option><option value="pendiente">Pendientes</option><option value="anulada">Anuladas</option></select> : <select aria-label="Tipo de gastos" className={`${inputClass} w-auto`} value={type} onChange={(e) => setType(e.target.value)}><option value="todos">Todos los tipos</option>{EXPENSE_TYPES.map((t) => <option key={t}>{t}</option>)}</select>}<button disabled={!rows} className={secondaryClass} onClick={() => download(view === 'sales' ? salesCsv(filteredSales) : expensesCsv(filteredExpenses), `aura-${view === 'sales' ? 'ventas' : 'gastos'}-${month}.csv`)}><Download size={15} /> Exportar</button></div></div>
+      {view === 'sales' && <PendingSales sales={pendingSales} onEdit={setSaleForm} onMarkPaid={markPaidWithNotice} />}
+      <div className="flex flex-col sm:flex-row gap-3 justify-between sm:items-center"><div><h3 className="font-luxury text-xl font-semibold">{view === 'sales' ? 'Registro de ventas' : 'Registro de gastos'}</h3><p className="text-xs text-zinc-400 mt-1">{rows} registros · {selectedMonth}</p></div><div className="flex flex-wrap gap-2"><div className="relative flex-1 min-w-40"><Search size={15} className="absolute top-3 left-3 text-zinc-400" /><input aria-label="Buscar en caja" className={`${inputClass} pl-9`} placeholder={view === 'sales' ? 'Cliente, fragancia, código…' : 'Categoría, proveedor, detalle…'} value={query} onChange={(e) => setQuery(e.target.value)} /></div>{view === 'sales' ? <select aria-label="Estado de ventas" className={`${inputClass} w-auto`} value={status} onChange={(e) => setStatus(e.target.value)}><option value="todos">Todos los estados</option><option value="pagada">Pagadas</option><option value="pendiente">Pendientes de pago</option><option value="anulada">Anuladas</option></select> : <select aria-label="Tipo de gastos" className={`${inputClass} w-auto`} value={type} onChange={(e) => setType(e.target.value)}><option value="todos">Todos los tipos</option>{EXPENSE_TYPES.map((t) => <option key={t}>{t}</option>)}</select>}<button disabled={!rows} className={secondaryClass} onClick={() => download(view === 'sales' ? salesCsv(filteredSales) : expensesCsv(filteredExpenses), `aura-${view === 'sales' ? 'ventas' : 'gastos'}-${month}.csv`)}><Download size={15} /> Exportar</button></div></div>
       <div className="bg-white rounded-xl border border-zinc-200 overflow-x-auto">
         {view === 'sales' ? <table className="hidden sm:table w-full text-left min-w-[850px] text-xs"><thead className="bg-zinc-50 text-zinc-400 text-[10px] uppercase tracking-wider"><tr>{['Fecha / canal', 'Cliente / fragancias', 'Productos', 'Delivery', 'Costo total', 'Margen', 'Cobro / estado', ''].map((h, i) => <th key={i} className="px-4 py-3 font-semibold">{h}</th>)}</tr></thead><tbody>{filteredSales.slice((page - 1) * 25, page * 25).map((sale) => {
           const totals = saleTotals(sale);
-          return <tr key={sale.id} className={`border-t hover:bg-zinc-50 ${sale.status === 'anulada' ? 'opacity-50' : ''}`}><td className="p-4 whitespace-nowrap"><span className="font-medium">{shortDate(sale.date)}</span><p className="text-[10px] text-zinc-400 mt-1">{sale.channel}</p>{sale.sourceOrderCode && <p className="text-[10px] text-blue-600 mt-1">{sale.sourceOrderCode}</p>}</td><td className="p-4"><p className="font-semibold">{sale.customer || 'Sin nombre'}</p><div className="mt-1 space-y-1">{sale.items.map((item, i) => <p key={i} className="text-[10px] text-zinc-500">{item.quantity} × {item.name} · {item.size}<span className="text-zinc-400"> · {item.code}</span></p>)}</div></td><td className="p-4 whitespace-nowrap tabular-nums">{money(totals.revenue)}</td><td className="p-4 whitespace-nowrap"><p className="tabular-nums">{money(sale.deliveryCharged)}</p><p className="text-[10px] text-zinc-400 mt-1">Real: {money(sale.deliveryActual)}</p></td><td className="p-4 whitespace-nowrap tabular-nums">{totals.costsComplete ? money(totals.productCost) : 'Por completar'}{sale.items.length === 1 && <p className="text-[10px] text-zinc-400 mt-1 font-normal">Unitario: {money(sale.items[0].unitCost)}</p>}</td><td className={`p-4 whitespace-nowrap font-semibold tabular-nums ${(totals.profit ?? 0) < 0 ? 'text-red-600' : 'text-emerald-700'}`}>{money(totals.profit)}</td><td className="p-4 whitespace-nowrap"><span className={`px-2 py-1 rounded-full text-[10px] ${statusStyle(sale.status)}`}>{sale.status}</span><p className="text-[10px] text-zinc-500 mt-2">{money(sale.collected)} · {sale.paymentMethod}</p>{totals.balance > 0 && <p className="text-[10px] text-amber-700 mt-1">Saldo: {money(totals.balance)}</p>}</td><td className="p-4"><button aria-label={`Editar venta de ${sale.customer || sale.items[0]?.name}`} className="p-2 rounded-lg hover:bg-zinc-100" onClick={() => setSaleForm(sale)}><Pencil size={15} /></button></td></tr>;
+          return <tr key={sale.id} className={`border-t hover:bg-zinc-50 ${sale.status === 'anulada' ? 'opacity-50' : ''}`}><td className="p-4 whitespace-nowrap"><span className="font-medium">{shortDate(sale.date)}</span><p className="text-[10px] text-zinc-400 mt-1">{sale.channel}</p>{sale.sourceOrderCode && <p className="text-[10px] text-blue-600 mt-1">{sale.sourceOrderCode}</p>}</td><td className="p-4"><p className="font-semibold">{sale.customer || 'Sin nombre'}</p><div className="mt-1 space-y-1">{sale.items.map((item, i) => <p key={i} className="text-[10px] text-zinc-500">{item.quantity} × {item.name} · {item.size}<span className="text-zinc-400"> · {item.code}</span></p>)}</div></td><td className="p-4 whitespace-nowrap tabular-nums">{money(totals.revenue)}</td><td className="p-4 whitespace-nowrap"><p className="tabular-nums">{money(sale.deliveryCharged)}</p><p className="text-[10px] text-zinc-400 mt-1">Real: {money(sale.deliveryActual)}</p></td><td className="p-4 whitespace-nowrap tabular-nums">{totals.costsComplete ? money(totals.productCost) : 'Por completar'}{sale.items.length === 1 && <p className="text-[10px] text-zinc-400 mt-1 font-normal">Unitario: {money(sale.items[0].unitCost)}</p>}</td><td className={`p-4 whitespace-nowrap font-semibold tabular-nums ${(totals.profit ?? 0) < 0 ? 'text-red-600' : 'text-emerald-700'}`}>{money(totals.profit)}</td><td className="p-4 whitespace-nowrap"><span className={`px-2 py-1 rounded-full text-[10px] ${statusStyle(sale.status)}`}>{statusLabel(sale.status)}</span><p className="text-[10px] text-zinc-500 mt-2">{money(sale.collected)} · {sale.paymentMethod}</p>{sale.paidAt && <p className="text-[10px] text-emerald-700 mt-1">Pagó el {shortDate(sale.paidAt)}</p>}{totals.balance > 0 && <p className="text-[10px] text-amber-700 mt-1">Saldo: {money(totals.balance)}</p>}</td><td className="p-4"><button aria-label={`Editar venta de ${sale.customer || sale.items[0]?.name}`} className="p-2 rounded-lg hover:bg-zinc-100" onClick={() => setSaleForm(sale)}><Pencil size={15} /></button></td></tr>;
         })}</tbody></table> : <table className="hidden sm:table w-full text-left min-w-[650px] text-xs"><thead className="bg-zinc-50 text-zinc-400 text-[10px] uppercase tracking-wider"><tr>{['Fecha', 'Tipo / categoría', 'Detalle / proveedor', 'Monto', 'Estado', ''].map((h, i) => <th key={i} className="px-4 py-3 font-semibold">{h}</th>)}</tr></thead><tbody>{filteredExpenses.slice((page - 1) * 25, page * 25).map((expense) => <tr key={expense.id} className={`border-t hover:bg-zinc-50 ${expense.status === 'anulado' ? 'opacity-50' : ''}`}><td className="p-4 whitespace-nowrap">{shortDate(expense.date)}</td><td className="p-4"><p className="font-medium">{expense.type}</p><p className="text-[10px] text-zinc-400 mt-1">{expense.category}</p></td><td className="p-4"><p>{expense.description}</p><p className="text-[10px] text-zinc-400 mt-1">{expense.payee || '—'} · {expense.paymentMethod}</p></td><td className="p-4 font-semibold whitespace-nowrap tabular-nums">{money(expense.amount)}</td><td className="p-4"><span className={`rounded-full px-2 py-1 text-[10px] ${statusStyle(expense.status)}`}>{expense.status}</span></td><td className="p-4"><button aria-label={`Editar gasto ${expense.description}`} className="p-2 hover:bg-zinc-100 rounded-lg" onClick={() => setExpenseForm(expense)}><Pencil size={15} /></button></td></tr>)}</tbody></table>}
         {/* En el celular, una tarjeta por movimiento en vez de una tabla de 8 columnas que obliga a deslizar de costado. */}
         {view === 'sales' ? <ul className="sm:hidden divide-y divide-zinc-100">{filteredSales.slice((page - 1) * 25, page * 25).map((sale) => {
@@ -145,7 +159,7 @@ export function ErpPanel(props: ErpPanelProps) {
           return <li key={sale.id} className={sale.status === 'anulada' ? 'opacity-50' : ''}><button type="button" onClick={() => setSaleForm(sale)} aria-label={`Editar venta de ${sale.customer || sale.items[0]?.name}`} className="w-full text-left px-4 py-3.5 active:bg-zinc-50">
             <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="font-semibold text-sm truncate">{sale.customer || 'Sin nombre'}</p><p className="text-[11px] text-zinc-500 mt-0.5">{shortDate(sale.date)} · {sale.channel}{sale.sourceOrderCode ? ` · ${sale.sourceOrderCode}` : ''}</p></div><p className="text-sm font-semibold tabular-nums whitespace-nowrap">{money(totals.total)}</p></div>
             <div className="mt-1.5 space-y-0.5">{sale.items.map((item, i) => <p key={i} className="text-[11px] text-zinc-500 truncate">{item.quantity} × {item.name} · {item.size}</p>)}</div>
-            <div className="mt-2 flex items-center justify-between gap-3 text-[11px]"><span className={`px-2 py-0.5 rounded-full ${statusStyle(sale.status)}`}>{sale.status}{totals.balance > 0 ? ` · saldo ${money(totals.balance)}` : ''}</span><span className={`tabular-nums ${(totals.profit ?? 0) < 0 ? 'text-red-600' : 'text-emerald-700'}`}>Margen {money(totals.profit)}</span></div>
+            <div className="mt-2 flex items-center justify-between gap-3 text-[11px]"><span className={`px-2 py-0.5 rounded-full ${statusStyle(sale.status)}`}>{statusLabel(sale.status)}{totals.balance > 0 ? ` · saldo ${money(totals.balance)}` : ''}{sale.paidAt ? ` · pagó el ${shortDate(sale.paidAt)}` : ''}</span><span className={`tabular-nums ${(totals.profit ?? 0) < 0 ? 'text-red-600' : 'text-emerald-700'}`}>Margen {money(totals.profit)}</span></div>
           </button></li>;
         })}</ul> : <ul className="sm:hidden divide-y divide-zinc-100">{filteredExpenses.slice((page - 1) * 25, page * 25).map((expense) => <li key={expense.id} className={expense.status === 'anulado' ? 'opacity-50' : ''}><button type="button" onClick={() => setExpenseForm(expense)} aria-label={`Editar gasto ${expense.description}`} className="w-full text-left px-4 py-3.5 active:bg-zinc-50">
           <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="font-semibold text-sm truncate">{expense.description}</p><p className="text-[11px] text-zinc-500 mt-0.5">{shortDate(expense.date)} · {expense.type} · {expense.category}</p></div><p className="text-sm font-semibold tabular-nums whitespace-nowrap">{money(expense.amount)}</p></div>
@@ -166,10 +180,19 @@ export default function AdminSales({ cajaOnly = false }: { cajaOnly?: boolean })
   const { products } = useProducts(); const { settings } = useSettings();
   const [month, setMonth] = useState(paraguayDate().slice(0, 7)); const [sales, setSales] = useState<Sale[]>([]); const [expenses, setExpenses] = useState<Expense[]>([]);
   const [costs, setCosts] = useState(INITIAL_COSTS); const [recipe, setRecipe] = useState(INITIAL_RECIPE);
-  const [loaded, setLoaded] = useState({ month: '', sales: false, expenses: false, configuration: false });
+  const [loaded, setLoaded] = useState({ month: '', sales: false, expenses: false, payments: false, configuration: false });
   const [periodError, setPeriodError] = useState(''); const [configurationError, setConfigurationError] = useState('');
   const [cashOpening, setCashOpening] = useState<CashOpening | null>(null); const [openingLoaded, setOpeningLoaded] = useState(false);
   const [previousFlow, setPreviousFlow] = useState<{ key: string; flow: number } | null>(null);
+  const [pendingSales, setPendingSales] = useState<Sale[]>([]); const [payments, setPayments] = useState<Sale[]>([]);
+  // Las ventas por cobrar no dependen del mes: una sola suscripción.
+  useEffect(() => {
+    let cancelled = false; let unsubscribe: (() => void) | undefined;
+    const fail = (e: Error) => { if (!cancelled) setPeriodError(e.message); };
+    void subscribePendingSales((data) => { if (!cancelled) setPendingSales(data); }, fail)
+      .then((stop) => { if (cancelled) stop(); else unsubscribe = stop; }).catch((e) => fail(e instanceof Error ? e : new Error(String(e))));
+    return () => { cancelled = true; unsubscribe?.(); };
+  }, []);
   useEffect(() => {
     let cancelled = false; let unsubscribe: (() => void) | undefined;
     const fail = (e: Error) => { if (!cancelled) setConfigurationError(e.message); };
@@ -205,13 +228,14 @@ export default function AdminSales({ cajaOnly = false }: { cajaOnly?: boolean })
   useEffect(() => {
     let cancelled = false; const subscriptions: (() => void)[] = [];
     const fail = (e: Error) => { if (!cancelled) setPeriodError(e.message); };
-    const ready = (key: 'sales' | 'expenses') => { if (!cancelled) setLoaded((l) => ({ ...l, [key]: true })); };
-    setPeriodError(''); setLoaded((l) => ({ ...l, month, sales: false, expenses: false })); setSales([]); setExpenses([]);
+    const ready = (key: 'sales' | 'expenses' | 'payments') => { if (!cancelled) setLoaded((l) => ({ ...l, [key]: true })); };
+    setPeriodError(''); setLoaded((l) => ({ ...l, month, sales: false, expenses: false, payments: false })); setSales([]); setExpenses([]); setPayments([]);
     const [year, m] = month.split('-').map(Number); const from = `${month}-01`; const to = `${month}-${new Date(Date.UTC(year, m, 0)).getUTCDate()}`;
     const attach = async (promise: Promise<() => void>) => { try { const unsubscribe = await promise; if (cancelled) unsubscribe(); else subscriptions.push(unsubscribe); } catch (e) { fail(e instanceof Error ? e : new Error(String(e))); } };
     void attach(subscribeSales(from, to, (data) => { if (!cancelled) { setSales(data); ready('sales'); } }, fail));
     void attach(subscribeExpenses(from, to, (data) => { if (!cancelled) { setExpenses(data); ready('expenses'); } }, fail));
+    void attach(subscribeSalePayments(from, to, (data) => { if (!cancelled) { setPayments(data); ready('payments'); } }, fail));
     return () => { cancelled = true; subscriptions.forEach((unsubscribe) => unsubscribe()); };
   }, [month]);
-  return <ErpPanel sales={sales} expenses={expenses} costs={costs} recipe={recipe} products={products} prices={{ ...recipe.prices, '10 ML': settings.price10, '30 ML': settings.price30, '50 ML': settings.price50 }} month={month} setMonth={setMonth} loading={loaded.month !== month || !loaded.sales || !loaded.expenses || !loaded.configuration || !openingLoaded} error={periodError || configurationError} onSaveSale={saveSale} onSaveExpense={saveExpense} onSaveRecipe={saveCostRecipe} onImport={cajaOnly ? undefined : importLedger} cajaOnly={cajaOnly} cashOpening={cashOpening} previousFlow={previous} onSaveOpening={cajaOnly ? undefined : saveCashOpening} />;
+  return <ErpPanel sales={sales} expenses={expenses} costs={costs} recipe={recipe} products={products} prices={{ ...recipe.prices, '10 ML': settings.price10, '30 ML': settings.price30, '50 ML': settings.price50 }} month={month} setMonth={setMonth} loading={loaded.month !== month || !loaded.sales || !loaded.expenses || !loaded.payments || !loaded.configuration || !openingLoaded} error={periodError || configurationError} onSaveSale={saveSale} onSaveExpense={saveExpense} onSaveRecipe={saveCostRecipe} onImport={cajaOnly ? undefined : importLedger} cajaOnly={cajaOnly} cashOpening={cashOpening} previousFlow={previous} onSaveOpening={cajaOnly ? undefined : saveCashOpening} pendingSales={pendingSales} payments={payments} />;
 }

@@ -45,6 +45,26 @@ export async function subscribeSales(from: string, to: string, callback: (sales:
   );
 }
 
+/** Ventas que quedaron pendientes de pago, de cualquier mes (las más viejas primero). */
+export async function subscribePendingSales(callback: (sales: Sale[]) => void, onError: (error: Error) => void) {
+  return watch<Row[]>(
+    ['sales'],
+    (sb) => sb.from('sales').select('*').eq('status', 'pendiente').order('date', { ascending: true }),
+    (rows) => callback(rows.map(saleFromRow)),
+    onError,
+  );
+}
+
+/** Ventas de otros meses (o del mismo) que se pagaron entre `from` y `to`: ese cobro cuenta en este período. */
+export async function subscribeSalePayments(from: string, to: string, callback: (sales: Sale[]) => void, onError: (error: Error) => void) {
+  return watch<Row[]>(
+    ['sales'],
+    (sb) => sb.from('sales').select('*').gte('paid_at', from).lte('paid_at', to).neq('status', 'anulada').order('paid_at', { ascending: false }),
+    (rows) => callback(rows.map(saleFromRow)),
+    onError,
+  );
+}
+
 /** Costos y receta viven en el mismo documento: una sola lectura y suscripción. */
 export async function subscribeSaleConfiguration(
   callback: (config: { costs: Record<SaleSize, number>; recipe: CostRecipe }) => void,
@@ -100,13 +120,15 @@ export async function subscribeCashFlow(from: string, to: string, callback: (flo
   return watch<number>(
     ['sales', 'expenses'],
     async (sb) => {
-      const [sales, expenses] = await Promise.all([
-        all<Row>((start) => sb.from('sales').select('id,status,collected,delivery_actual,other_costs').gte('date', from).lte('date', to).order('id').range(start, start + PAGE - 1)),
+      const [sales, expenses, payments] = await Promise.all([
+        all<Row>((start) => sb.from('sales').select('id,status,collected,delivery_actual,other_costs,paid_amount').gte('date', from).lte('date', to).order('id').range(start, start + PAGE - 1)),
         all<Row>((start) => sb.from('expenses').select('id,status,amount').gte('date', from).lte('date', to).order('id').range(start, start + PAGE - 1)),
+        all<Row>((start) => sb.from('sales').select('id,status,paid_amount').gte('paid_at', from).lte('paid_at', to).order('id').range(start, start + PAGE - 1)),
       ]);
       const flow = cashFlowOf(
-        sales.map((s) => ({ status: String(s.status) as Sale['status'], collected: Number(s.collected) || 0, deliveryActual: Number(s.delivery_actual) || 0, otherCosts: Number(s.other_costs) || 0 })),
+        sales.map((s) => ({ status: String(s.status) as Sale['status'], collected: Number(s.collected) || 0, deliveryActual: Number(s.delivery_actual) || 0, otherCosts: Number(s.other_costs) || 0, paidAmount: Number(s.paid_amount) || 0 })),
         expenses.map((e) => ({ status: String(e.status) as Expense['status'], amount: Number(e.amount) || 0 })),
+        payments.map((s) => ({ status: String(s.status) as Sale['status'], paidAmount: Number(s.paid_amount) || 0 })),
       );
       return { data: flow, error: null };
     },

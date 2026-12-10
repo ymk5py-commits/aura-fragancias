@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { Loader2, Plus, Trash2, X } from 'lucide-react';
 import type { Perfume } from '../types';
-import { FIXED_SIZES, MAX_SALE_SIZES, PAYMENT_METHODS, SALE_CHANNELS, SALE_SIZES, TESTER_SIZE, changeSaleSize, isSaleSize, saleLineId, saleTotals, sortSizes, validateSale, type Sale, type SaleItem, type SaleSize } from '../lib/sales';
+import { FIXED_SIZES, MAX_SALE_SIZES, PAYMENT_METHODS, SALE_CHANNELS, SALE_SIZES, TESTER_SIZE, changeSaleSize, isSaleSize, paraguayDate, reopenSale, saleLineId, saleToSave, saleTotals, sortSizes, validateSale, type Sale, type SaleItem, type SaleSize } from '../lib/sales';
 import { EXPENSE_TYPES, INITIAL_RECIPE, emptyPackaging, packagingMissing, recipeCost, recipeSizes, validateExpense, type CostRecipe, type Expense } from '../lib/erp';
 
 export const money = (n: number | null) => n == null ? 'Por completar' : `Gs. ${n.toLocaleString('es-PY')}`;
@@ -54,12 +54,15 @@ export function SaleForm({ initial, products, costs, prices, pendingSizes = [], 
   const [sale, setSale] = useState<Sale>(() => ({ ...initial, items: initial.items.map((item, i) => ({ ...item, lineId: saleLineId(item, i) })) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Venta que se paga otro día: al pasarla a «Pagada» se pide la fecha del pago (ese cobro cuenta en ese mes).
+  const [paidDate, setPaidDate] = useState(() => initial.paidAt || paraguayDate());
+  const askPaidDate = sale.status === 'pagada' && (initial.status === 'pendiente' || !!initial.paidAt);
   const totals = saleTotals(sale);
   const patch = (fields: Partial<Sale>) => setSale((s) => ({ ...s, ...fields }));
   const patchItem = (index: number, fields: Partial<SaleItem>) => setSale((s) => ({ ...s, items: s.items.map((item, i) => i === index ? { ...item, ...fields } : item) }));
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const data = { ...sale, collected: sale.status === 'pagada' ? totals.total : sale.collected };
+    const data = saleToSave(sale, initial, paidDate);
     const issue = validateSale(data);
     if (issue) { setError(issue); return; }
     setBusy(true); setError('');
@@ -72,8 +75,9 @@ export function SaleForm({ initial, products, costs, prices, pendingSizes = [], 
       {sale.sourceOrderCode && <p className="rounded-lg bg-blue-50 p-3 text-xs text-blue-800">Pedido {sale.sourceOrderCode}. Los cambios de caja no modifican el pedido ni vuelven a enviar la conversión a Meta.</p>}
       <section className="bg-white rounded-xl border border-zinc-200 p-4 sm:p-5 grid grid-cols-2 gap-4">
         <Field label="Fecha"><input className={inputClass} type="date" required value={sale.date} onChange={(e) => patch({ date: e.target.value })} /></Field>
-        <Field label="Estado"><select className={inputClass} value={sale.status} onChange={(e) => patch({ status: e.target.value as Sale['status'] })}><option value="pagada">Pagada</option><option value="pendiente">Pendiente / cobro parcial</option><option value="anulada">Anulada</option></select></Field>
-        <Field label="Cliente"><input className={inputClass} autoFocus maxLength={120} value={sale.customer} onChange={(e) => patch({ customer: e.target.value })} placeholder="Nombre del cliente" /></Field>
+        <Field label="Estado"><select className={inputClass} value={sale.status} onChange={(e) => { const status = e.target.value as Sale['status']; setSale((s) => status === 'pendiente' && s.paidAt ? reopenSale(s) : { ...s, status }); }}><option value="pagada">Pagada</option><option value="pendiente">Pendiente de pago</option><option value="anulada">Anulada</option></select></Field>
+        {askPaidDate && <div className="col-span-2 rounded-lg bg-emerald-50 p-3"><Field label="Fecha del pago" hint="Lo que se cobra ese día cuenta en la caja de ese mes. La seña queda en el mes de la venta."><input className={inputClass} type="date" required min={sale.date} value={paidDate} onChange={(e) => setPaidDate(e.target.value)} /></Field></div>}
+        <Field label="Cliente"><input className={inputClass} autoFocus maxLength={120} required={sale.status === 'pendiente'} value={sale.customer} onChange={(e) => patch({ customer: e.target.value })} placeholder="Nombre del cliente" /></Field>
         <Field label="Teléfono"><input className={inputClass} type="tel" maxLength={40} value={sale.phone} onChange={(e) => patch({ phone: e.target.value })} placeholder="0981…" /></Field>
         <Field label="Canal"><select className={inputClass} value={sale.channel} onChange={(e) => patch({ channel: e.target.value as Sale['channel'] })}>{SALE_CHANNELS.map((c) => <option key={c}>{c}</option>)}</select></Field>
         <Field label="Forma de pago"><select className={inputClass} value={sale.paymentMethod} onChange={(e) => patch({ paymentMethod: e.target.value })}>{PAYMENT_METHODS.map((c) => <option key={c}>{c}</option>)}</select></Field>
@@ -104,7 +108,7 @@ export function SaleForm({ initial, products, costs, prices, pendingSizes = [], 
         <Field label="Comisiones / otros costos (Gs.)"><MoneyInput label="Otros costos" value={sale.otherCosts} onChange={(n) => patch({ otherCosts: n })} /></Field>
         <Field label="Delivery cobrado al cliente (Gs.)"><MoneyInput label="Delivery cobrado" value={sale.deliveryCharged} onChange={(n) => patch({ deliveryCharged: n })} /></Field>
         <Field label="Delivery pagado al repartidor (Gs.)"><MoneyInput label="Delivery real" value={sale.deliveryActual} onChange={(n) => patch({ deliveryActual: n })} /></Field>
-        {sale.status === 'pendiente' && <Field label="Cobrado hasta ahora (Gs.)"><MoneyInput label="Cobrado" value={sale.collected} onChange={(n) => patch({ collected: n })} /></Field>}
+        {sale.status === 'pendiente' && <Field label="Seña / cobrado hasta ahora (Gs.)"><MoneyInput label="Cobrado" value={sale.collected} onChange={(n) => patch({ collected: n })} /></Field>}
         <div className="col-span-2"><Field label="Notas"><textarea className={inputClass} maxLength={2000} rows={2} value={sale.notes} onChange={(e) => patch({ notes: e.target.value })} /></Field></div>
       </section>
       <section className="rounded-xl bg-aura-ink text-white p-5 grid grid-cols-2 gap-4">

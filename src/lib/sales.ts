@@ -125,6 +125,23 @@ export function reopenSale(sale: Sale): Sale {
   return { ...sale, status: 'pendiente', collected: sale.collected - (sale.paidAmount ?? 0), paidAt: null, paidAmount: 0 };
 }
 
+/** Días enteros entre la fecha de una venta y hoy (ambas AAAA-MM-DD). */
+export function daysSince(date: string, today: string): number {
+  return Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${date}T12:00:00Z`)) / 86400000);
+}
+
+/**
+ * Lo que guarda el formulario de venta. Una venta pagada que estaba pendiente (o que ya se había pagado otro día)
+ * conserva la seña en el día de la venta y registra el resto como pago del día `paidDate`.
+ */
+export function saleToSave(sale: Sale, initial: Sale, paidDate: string): Sale {
+  if (sale.status !== 'pagada') return sale;
+  if (initial.status === 'pendiente' || initial.paidAt) {
+    return markPaid({ ...sale, collected: sale.collected - (sale.paidAmount ?? 0), paidAmount: 0 }, paidDate, sale.paymentMethod);
+  }
+  return { ...sale, collected: saleTotals(sale).total };
+}
+
 export function validateSale(sale: Sale): string | null {
   if (!sale.id || sale.id.includes('/')) return 'La venta necesita un identificador válido.';
   if (!isDay(sale.date)) return 'Revisá la fecha de la venta.';

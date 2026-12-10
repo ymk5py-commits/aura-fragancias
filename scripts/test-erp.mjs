@@ -245,3 +245,18 @@ test('erpSummary cuenta en Cobrado la seña del mes y los pagos recibidos en el 
   const noviembre = erp.erpSummary([], [], [paid]);
   assert.deepEqual([noviembre.collected, noviembre.cashFlow, noviembre.count, noviembre.revenue], [82000, 82000, 0, 0]);
 });
+test('daysSince cuenta los días desde la venta', () => {
+  assert.equal(sales.daysSince('2026-11-28', '2026-12-10'), 12);
+  assert.equal(sales.daysSince('2026-12-10', '2026-12-10'), 0);
+});
+test('saleToSave: el formulario registra el pago con su fecha y respeta la seña', () => {
+  const paid = sales.saleToSave({ ...pendiente, status: 'pagada' }, pendiente, '2026-11-05');
+  assert.deepEqual([paid.collected, paid.paidAmount, paid.paidAt], [102000, 82000, '2026-11-05']);
+  const moved = sales.saleToSave({ ...paid, notes: 'corrijo' }, paid, '2026-11-07');
+  assert.deepEqual([moved.collected, moved.paidAmount, moved.paidAt, moved.notes], [102000, 82000, '2026-11-07', 'corrijo']);
+  const bigger = sales.saleToSave({ ...paid, items: [{ ...paid.items[0], quantity: 3 }] }, paid, '2026-11-05');
+  assert.deepEqual([bigger.collected, bigger.paidAmount], [152000, 132000], 'la seña queda igual, el pago cubre el resto');
+  const normal = sales.saleToSave({ ...sale, collected: 0 }, { ...sale, collected: 0 }, '2026-11-05');
+  assert.deepEqual([normal.collected, normal.paidAt ?? null, normal.paidAmount ?? 0], [102000, null, 0], 'una venta pagada en el día no lleva fecha de pago');
+  assert.equal(sales.saleToSave(pendiente, pendiente, '2026-11-05'), pendiente);
+});

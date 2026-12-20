@@ -567,3 +567,24 @@ test('billetera: resumen del panel y enlace firmado', async () => {
   delete process.env.WALLET_SECRET;
   await assert.rejects(runL('walletLinks', { kind: 'loyalty', serial: id }), /apagada/);
 });
+
+// ---------------------------------------------------------------- revisión final
+test('billetera: el usuario del servidor (aura_server) puede usar las tablas y la secuencia nuevas', async () => {
+  await db.query("do $$ begin create role supabase_admin nologin; exception when duplicate_object then null; end $$;");
+  // Orden real: 003 ya estaba aplicada antes de crear las tablas de 004; se reaplican solo los permisos de 004.
+  await db.query("revoke all on all tables in schema public from aura_server").catch(() => undefined);
+  await db.query(readFileSync('supabase/migrations/003_usuario_servidor.sql', 'utf8').replace(/grant select, insert, update, delete on all tables[^;]*;|grant usage, select on all sequences[^;]*;/g, ''));
+  await db.query(readFileSync('supabase/migrations/004_billetera.sql', 'utf8').split('-- Permisos del usuario del servidor')[1]?.split('\n').slice(1).join('\n') ?? 'select 1');
+  const client = await db.connect();
+  try {
+    await client.query('begin');
+    await client.query('set local role aura_server');
+    await client.query("insert into public.wallet_outbox (kind, serial) values ('gift', 'grant-test')");
+    for (const t of ['loyalty_members', 'loyalty_events', 'loyalty_stamp_sources', 'wallet_registrations', 'wallet_passes', 'wallet_promos']) await client.query(`select 1 from public.${t} limit 1`);
+    await client.query("update public.loyalty_members set updated_at = updated_at where false");
+    await client.query("delete from public.wallet_registrations where false");
+  } finally {
+    await client.query('rollback').catch(() => undefined);
+    client.release();
+  }
+});

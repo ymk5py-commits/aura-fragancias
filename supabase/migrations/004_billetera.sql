@@ -91,3 +91,12 @@ alter table public.wallet_promos enable row level security;
 revoke all on public.loyalty_members, public.loyalty_events, public.loyalty_stamp_sources, public.wallet_registrations,
   public.wallet_passes, public.wallet_outbox, public.wallet_promos from anon, authenticated;
 revoke all on sequence public.wallet_outbox_id_seq from anon, authenticated;
+
+-- Permisos del usuario del servidor (003_usuario_servidor.sql solo cubrió las tablas que ya existían).
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'aura_server') then
+    grant select, insert, update, delete on public.loyalty_members, public.loyalty_events, public.loyalty_stamp_sources,
+      public.wallet_registrations, public.wallet_passes, public.wallet_outbox, public.wallet_promos to aura_server;
+    grant usage, select on sequence public.wallet_outbox_id_seq to aura_server;
+  end if;
+end $$;

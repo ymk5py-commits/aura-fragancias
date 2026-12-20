@@ -9,15 +9,32 @@ type Reply = { status: number; body: Record<string, unknown> };
 const MAX_BODY = 2048;
 const LIMIT = 5;
 const WINDOW_MS = 60 * 60 * 1000;
+const GLOBAL_LIMIT = 60;
 const attempts = new Map<string, number[]>();
+let globalAttempts: number[] = [];
+
+/**
+ * IP de quien pide el alta. La web solo se publica por el túnel de Cloudflare, que pone cf-connecting-ip.
+ * Si no está, se toma el ÚLTIMO x-forwarded-for (el que agrega nuestro proxy), nunca el primero, que lo
+ * escribe el cliente.
+ */
+export function clientIp(headers: Headers): string {
+  const cf = headers.get('cf-connecting-ip')?.trim();
+  if (cf) return cf;
+  const last = headers.get('x-forwarded-for')?.split(',').map((v) => v.trim()).filter(Boolean).at(-1);
+  return last || 'sin-ip';
+}
 
 export const SIGNUP_EXISTS = 'Ese celular ya tiene tarjeta. Escribinos por WhatsApp y te la reenviamos.';
 
 export function resetSignupLimits() {
   attempts.clear();
+  globalAttempts = [];
 }
 
 function limited(ip: string, now: number): boolean {
+  globalAttempts = globalAttempts.filter((t) => now - t < WINDOW_MS);
+  if (globalAttempts.length >= GLOBAL_LIMIT) return true;
   const recent = (attempts.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
   if (recent.length >= LIMIT) {
     attempts.set(ip, recent);
@@ -25,6 +42,7 @@ function limited(ip: string, now: number): boolean {
   }
   recent.push(now);
   attempts.set(ip, recent);
+  globalAttempts.push(now);
   if (attempts.size > 10_000) for (const [key, times] of attempts) if (!times.some((t) => now - t < WINDOW_MS)) attempts.delete(key);
   return false;
 }

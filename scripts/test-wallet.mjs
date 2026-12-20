@@ -386,3 +386,17 @@ test('APNs: 400 BadDeviceToken cuenta como token caído', () => withEnv(appleTes
     assert.deepEqual(r, { sent: 1, gone: ['tok-bad'], failed: 1 });
   } finally { server.close(); }
 }));
+
+test('alta: la IP sale de Cloudflare o del último proxy, no de lo que manda el cliente', () => {
+  assert.equal(signupMod.clientIp(new Headers({ 'cf-connecting-ip': '9.9.9.9', 'x-forwarded-for': '1.1.1.1' })), '9.9.9.9');
+  assert.equal(signupMod.clientIp(new Headers({ 'x-forwarded-for': '1.1.1.1, 2.2.2.2, 172.18.0.5' })), '172.18.0.5');
+  assert.equal(signupMod.clientIp(new Headers()), 'sin-ip');
+});
+
+test('alta: tope general de 60 altas por hora aunque cambie la IP', () => withEnv({ WALLET_SECRET: SECRET }, async () => {
+  signupMod.resetSignupLimits();
+  const create = fakeCreate();
+  const t0 = 5_000_000;
+  for (let i = 0; i < 60; i++) assert.notEqual((await signupMod.signup(body({ name: 'Ana Benítez', phone: `0982${String(i).padStart(6, '0')}`, consent: true }), `10.0.${i}.1`, create, t0 + i)).status, 429);
+  assert.equal((await signupMod.signup(body({ name: 'Ana Benítez', phone: '0983000000', consent: true }), '10.9.9.9', create, t0 + 100)).status, 429);
+}));

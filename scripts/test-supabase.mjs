@@ -22,6 +22,8 @@ process.env.DATABASE_URL = url;
 
 const db = new pg.Pool({ connectionString: url, max: 8 });
 const ops = loadTs('src/lib/server/adminOps.ts');
+const loyaltyOps = loadTs('src/lib/server/loyaltyOps.ts');
+const runL = (name, input) => transaction((client) => loyaltyOps[name](client, input));
 const { transaction } = loadTs('src/lib/server/db.ts');
 const { saleFromRow } = loadTs('src/lib/supabaseMap.ts');
 const erpModel = loadTs('src/lib/erp.ts');
@@ -73,6 +75,7 @@ before(async () => {
   await db.query('drop schema if exists public cascade; create schema public;');
   await db.query(readFileSync('supabase/tests/stub-supabase.sql', 'utf8'));
   await db.query(readFileSync('supabase/migrations/001_esquema.sql', 'utf8'));
+  await db.query(readFileSync('supabase/migrations/004_billetera.sql', 'utf8'));
   await db.query("insert into public.products (id, code, name, visible) values ('A01','A01','Visible',true), ('H01','H01','Oculto',false)");
   await db.query("insert into public.settings (id, data) values ('site', '{\"price30\":70000}')");
 });
@@ -353,4 +356,123 @@ test('gift cards: un pedido mixto emite la tarjeta y lleva a Caja solo los perfu
   assert.equal(sale.discount, 7000);
   assert.equal(sale.collected, 63000);
   assert.equal(await count('gift_cards', "order_id = 'giftMixed'"), 2);
+});
+
+// ================================================================= billetera: tarjeta de sellos
+const socio = { name: 'Socia Prueba', phone: '0991 555 111' };
+const pedidoSocio = (id) => ({ id, ...pedido, order_id: `AURA-${id.toUpperCase().slice(0, 12)}`, phone: '+595 991 555111' });
+async function nuevoSocio(phone = socio.phone, name = socio.name) {
+  const r = await runL('createMember', { name, phone });
+  assert.ok(r.id, 'crea el miembro');
+  return r.id;
+}
+const miembro = (id) => one('select * from public.loyalty_members where id = $1', [id]);
+
+test('billetera: el alta normaliza el celular y un celular repetido no se duplica', async () => {
+  const id = await nuevoSocio();
+  assert.match(id, /^[a-f0-9]{32}$/);
+  assert.equal((await miembro(id)).phone, '0991555111');
+  assert.deepEqual(await runL('createMember', { name: 'Otra Persona', phone: '+595991555111' }), { exists: true });
+  assert.equal(await count('wallet_passes', "kind = 'loyalty' and serial = $1", [id]), 1);
+});
+
+test('billetera: confirmar dos veces el mismo pedido da un solo sello', async () => {
+  const id = (await one("select id from public.loyalty_members where phone = '0991555111'")).id;
+  await insert(db, 'orders', pedidoSocio('lp1'));
+  await run('confirmOrderAndRecordSale', { orderId: 'lp1' });
+  await run('confirmOrderAndRecordSale', { orderId: 'lp1', requireConfirmed: true });
+  assert.equal((await miembro(id)).stamps, 1);
+  assert.equal(await count('loyalty_events', "id like 'pedido:lp1:%'"), 1);
+  assert.equal(await count('wallet_outbox', "kind = 'loyalty' and serial = $1 and done_at is null", [id]), 1);
+});
+
+test('billetera: confirmar, anular, reabrir y confirmar deja 1 sello vigente', async () => {
+  const id = (await one("select id from public.loyalty_members where phone = '0991555111'")).id;
+  await run('cancelOrderAndSale', { orderId: 'lp1' });
+  assert.equal((await miembro(id)).stamps, 0);
+  await run('cancelOrderAndSale', { orderId: 'lp1' });
+  assert.equal((await miembro(id)).stamps, 0);
+  await db.query("update public.orders set status = 'pendiente' where id = 'lp1'");
+  await run('confirmOrderAndRecordSale', { orderId: 'lp1' });
+  assert.equal((await miembro(id)).stamps, 1);
+  const deltas = (await db.query("select delta from public.loyalty_events where id like 'pedido:lp1:%' order by created_at, id")).rows.map((r) => r.delta);
+  assert.deepEqual(deltas, [1, -1, 1]);
+});
+
+test('billetera: pedido de solo Gift Card o de celular ajeno no suma sello y confirma igual', async () => {
+  const id = (await one("select id from public.loyalty_members where phone = '0991555111'")).id;
+  const antes = (await miembro(id)).stamps;
+  await insert(db, 'orders', { ...giftOrder, id: 'lpGift', order_id: 'AURA-LPGIFT', phone: '0991555111' });
+  await run('confirmOrderAndRecordSale', { orderId: 'lpGift' });
+  await insert(db, 'orders', { ...pedido, id: 'lpAjeno', order_id: 'AURA-LPAJENO', phone: '0971000000' });
+  await run('confirmOrderAndRecordSale', { orderId: 'lpAjeno' });
+  assert.equal((await one("select status from public.orders where id = 'lpAjeno'")).status, 'confirmado');
+  assert.equal((await miembro(id)).stamps, antes);
+  assert.equal(await count('loyalty_stamp_sources', "source in ('pedido:lpGift', 'pedido:lpAjeno')"), 0);
+});
+
+test('billetera: sello manual pide una venta existente, no web y no anulada; una sola vez por venta', async () => {
+  const id = (await one("select id from public.loyalty_members where phone = '0991555111'")).id;
+  await insert(db, 'sales', { id: 'lsLocal', date: '2026-12-20', customer: 'Socia', phone: '0991555111', channel: 'Mostrador', payment_method: 'Efectivo', status: 'pagada', items: venta.items, discount: 0, delivery_charged: 0, delivery_actual: 0, other_costs: 0, collected: 70000, notes: '' });
+  await insert(db, 'sales', { id: 'lsAnulada', date: '2026-12-20', customer: 'Socia', phone: '', channel: 'Mostrador', payment_method: 'Efectivo', status: 'anulada', items: venta.items, discount: 0, delivery_charged: 0, delivery_actual: 0, other_costs: 0, collected: 70000, notes: '' });
+  await assert.rejects(runL('loyaltyStamp', { memberId: id, saleId: 'noExiste', operationId: 'op-ls-1' }), /no existe o está anulada/);
+  await assert.rejects(runL('loyaltyStamp', { memberId: id, saleId: 'lsAnulada', operationId: 'op-ls-2' }), /no existe o está anulada/);
+  await assert.rejects(runL('loyaltyStamp', { memberId: id, saleId: 'web_lp1', operationId: 'op-ls-3' }), /ventas web/);
+  const antes = (await miembro(id)).stamps;
+  assert.deepEqual(await runL('loyaltyStamp', { memberId: id, saleId: 'lsLocal', operationId: 'op-ls-4' }), { changed: true });
+  assert.deepEqual(await runL('loyaltyStamp', { memberId: id, saleId: 'lsLocal', operationId: 'op-ls-5' }), { changed: false });
+  assert.equal((await miembro(id)).stamps, antes + 1);
+});
+
+test('billetera: el sexto sello da premio y canjearlo lo descuenta', async () => {
+  const id = await nuevoSocio('0981777888', 'Premio Prueba');
+  for (let i = 0; i < 6; i++) await runL('loyaltyAdjust', { memberId: id, delta: 1, reason: 'Venta vieja', operationId: `op-adj-${i}` });
+  let m = await miembro(id);
+  assert.deepEqual([m.stamps, m.rewards_available], [0, 1]);
+  await runL('loyaltyRedeem', { memberId: id, operationId: 'op-redeem-1' });
+  await runL('loyaltyRedeem', { memberId: id, operationId: 'op-redeem-1' });
+  m = await miembro(id);
+  assert.deepEqual([m.rewards_available, m.rewards_redeemed], [0, 1]);
+  await assert.rejects(runL('loyaltyRedeem', { memberId: id, operationId: 'op-redeem-2' }), /No hay premios/);
+  await assert.rejects(runL('loyaltyAdjust', { memberId: id, delta: -1, reason: 'x', operationId: 'op-adj-neg' }), /No hay sellos/);
+  await assert.rejects(runL('loyaltyAdjust', { memberId: id, delta: 1, reason: '', operationId: 'op-adj-empty' }), /motivo/);
+});
+
+test('billetera: segunda promo en 7 días se rechaza', async () => {
+  const r = await runL('walletPromo', { title: 'Navidad', body: 'Decants 2x1 hasta el 24', adminId: 'admin-1' });
+  assert.match(r.promoId, /^[a-f0-9]{32}$/);
+  assert.equal(await count('wallet_outbox', "kind = 'promo' and serial = $1", [r.promoId]), 1);
+  await assert.rejects(runL('walletPromo', { title: 'Otra', body: 'Texto', adminId: 'admin-1' }), /una novedad por semana|una novedad esta semana/);
+  await assert.rejects(runL('walletPromo', { title: 'x'.repeat(41), body: 'Texto', adminId: 'admin-1' }), /40/);
+});
+
+test('billetera: borrar miembro exige el celular y deja eventos sin datos personales', async () => {
+  const id = (await one("select id from public.loyalty_members where phone = '0981777888'")).id;
+  await db.query("insert into public.wallet_registrations (device_id, pass_type_id, serial, push_token) values ('dev1', 'pass.test', $1, 'tok1')", [id]);
+  await assert.rejects(runL('loyaltyDelete', { memberId: id, confirmPhone: '0981000000' }), /no coincide/);
+  await runL('loyaltyDelete', { memberId: id, confirmPhone: '0981 777 888' });
+  assert.equal(await count('loyalty_members', 'id = $1', [id]), 0);
+  assert.equal(await count('wallet_registrations', 'serial = $1', [id]), 0);
+  assert.equal(await count('wallet_outbox', "kind = 'expire' and serial = $1", [id]), 1);
+  const eventos = (await db.query('select to_jsonb(e)::text as t from public.loyalty_events e where member_id = $1', [id])).rows;
+  assert.ok(eventos.length >= 6);
+  assert.ok(eventos.every((e) => !e.t.includes('0981777888') && !e.t.includes('Premio Prueba')));
+});
+
+test('billetera: anon y usuario común no leen ninguna tabla nueva', async () => {
+  for (const table of ['loyalty_members', 'loyalty_events', 'loyalty_stamp_sources', 'wallet_registrations', 'wallet_passes', 'wallet_outbox', 'wallet_promos']) {
+    for (const who of [anon, user, admin]) {
+      const rows = await who((c) => c.query(`select * from public.${table}`).then((r) => r.rows, (e) => { assert.match(e.message, /permission denied|row-level security/); return []; }));
+      assert.equal(rows.length, 0, table);
+    }
+  }
+});
+
+test('billetera: canje de Gift Card encola un aviso', async () => {
+  await insert(db, 'orders', { ...giftOrder, id: 'lpGift2', order_id: 'AURA-LPGIFT2' });
+  await run('confirmOrderAndRecordSale', { orderId: 'lpGift2' });
+  const card = await one("select id from public.gift_cards where order_id = 'lpGift2'");
+  await db.query('update public.wallet_outbox set done_at = now()');
+  await run('redeemGiftCard', { id: card.id, amount: 10000, reference: 'VENTA-LP', operationId: 'redeem-wallet-1' });
+  assert.equal(await count('wallet_outbox', "kind = 'gift' and serial = $1 and done_at is null", [card.id]), 1);
 });

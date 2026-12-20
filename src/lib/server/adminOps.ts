@@ -9,6 +9,7 @@ import { INITIAL_COSTS, SALE_SIZES, enforceSaleCosts, orderToSale, saleTotals, v
 import { recipeCost, validateExpense, validateRecipe, type CostRecipe, type Expense } from '../erp';
 import type { ImportRow } from '../erpImport';
 import { giftCardFromRow, orderFromRow, saleFromRow, snakeifyObject, type Row } from '../supabaseMap';
+import { createMember, loyaltyAdjust, loyaltyDelete, loyaltyRedeem, loyaltyStamp, stampForOrder, touchPass, walletPromo } from './loyaltyOps';
 
 const JSON_COLUMNS = new Set(['items', 'costs', 'recipe', 'invoice', 'pagopar_payment']);
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -123,6 +124,7 @@ export async function confirmOrderAndRecordSale(client: PoolClient, input: { ord
     }
   }
   if (!requireConfirmed) await updateRow(client, 'orders', 'id', orderId, { ...paymentColumns(paymentFields), status: 'confirmado' });
+  await stampForOrder(client, merged, true);
   return hasMerchandise ? !saleRow : entries.some((_, i) => !cards[i]);
 }
 
@@ -141,8 +143,13 @@ export async function cancelOrderAndSale(client: PoolClient, input: { orderId: s
   if (cards.some((card) => card && Number(card.balance) !== Number(card.amount))) {
     throw new Error('Una Gift Card ya fue utilizada. Revisá el canje antes de anular el pedido.');
   }
-  for (let i = 0; i < entries.length; i++) if (cards[i]) await updateRow(client, 'gift_cards', 'id', entries[i].id, { status: 'anulada' });
+  for (let i = 0; i < entries.length; i++) {
+    if (!cards[i]) continue;
+    await updateRow(client, 'gift_cards', 'id', entries[i].id, { status: 'anulada' });
+    await touchPass(client, 'gift', entries[i].id);
+  }
   await updateRow(client, 'orders', 'id', orderId, { status: 'cancelado' });
+  await stampForOrder(client, orderFromRow(orderRow), false);
   if (sale) await updateRow(client, 'sales', 'id', saleId, { status: 'anulada' }, true);
 }
 
@@ -167,6 +174,7 @@ export async function redeemGiftCard(client: PoolClient, input: { id: string; am
   const balance = card.balance - amount;
   await insertRow(client, 'gift_card_redemptions', { id: operationId, gift_card_id: id, amount, balance_before: card.balance, balance_after: balance, reference });
   await updateRow(client, 'gift_cards', 'id', id, { balance, status: balance === 0 ? 'agotada' : 'activa', last_redemption_id: operationId });
+  await touchPass(client, 'gift', id);
 }
 
 /** `updatedAt` llega como el texto que devolvió la base; se compara en SQL para no perder microsegundos. */
@@ -246,6 +254,13 @@ export const ADMIN_OPERATIONS = {
   'save-expense': saveExpense,
   'cost-recipe': saveCostRecipe,
   'import-ledger': importLedger,
+  'loyalty-stamp': loyaltyStamp,
+  'loyalty-redeem': loyaltyRedeem,
+  'loyalty-adjust': loyaltyAdjust,
+  'loyalty-delete': loyaltyDelete,
+  'wallet-promo': walletPromo,
 } as const;
+
+export { createMember };
 
 export type AdminOperation = keyof typeof ADMIN_OPERATIONS;

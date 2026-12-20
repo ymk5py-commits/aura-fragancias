@@ -495,3 +495,45 @@ test('billetera: la base de Apple registra, lista cambios desde una marca y borr
   await store.dropToken('tokA2');
   assert.deepEqual(await store.pushTokens('pass.t', id), []);
 });
+
+// ---------------------------------------------------------------- billetera: cola de avisos
+test('billetera: la cola manda los avisos y marca hechos; si Apple falla queda pendiente con su error', async () => {
+  const { processOutbox, outboxPending } = loadTs('src/lib/server/walletOutbox.ts');
+  await db.query('update public.wallet_outbox set done_at = now()');
+  const id = (await one("select id from public.loyalty_members where phone = '0991555111'")).id;
+  await db.query("insert into public.wallet_registrations (device_id, pass_type_id, serial, push_token) values ('devQ', 'pass.t', $1, 'tokQ') on conflict do nothing", [id]);
+  await runL('loyaltyAdjust', { memberId: id, delta: 1, reason: 'Cola', operationId: 'op-outbox-1' });
+  assert.equal(await outboxPending(db), 1);
+  const pushed = [];
+  const ok = await processOutbox(db, { enabled: { apple: true, google: true }, passTypeId: 'pass.t', apple: async (t) => { pushed.push(...t); return { sent: t.length, gone: [], failed: 0 }; }, google: async () => 'ok', googleMessage: async () => 'ok', googleExpire: async () => 'ok' });
+  assert.deepEqual(ok, { done: 1, failed: 0 });
+  assert.deepEqual(pushed, ['tokQ']);
+  assert.equal(await outboxPending(db), 0);
+
+  await runL('loyaltyAdjust', { memberId: id, delta: 1, reason: 'Cola 2', operationId: 'op-outbox-2' });
+  const bad = await processOutbox(db, { enabled: { apple: true, google: false }, passTypeId: 'pass.t', apple: async () => { throw new Error('APNs caído'); } });
+  assert.deepEqual(bad, { done: 0, failed: 1 });
+  const row = await one('select attempts, last_error from public.wallet_outbox where done_at is null');
+  assert.deepEqual([row.attempts, row.last_error], [1, 'APNs caído']);
+  assert.equal(await outboxPending(db), 1);
+});
+
+test('billetera: una promo cuenta a cuántos llegó (Apple enviados + Google ok)', async () => {
+  const { processOutbox } = loadTs('src/lib/server/walletOutbox.ts');
+  await db.query('update public.wallet_outbox set done_at = now()');
+  await db.query('delete from public.wallet_promos');
+  const { promoId } = await runL('walletPromo', { title: 'Promo', body: 'Llegó la promo', adminId: 'admin-1' });
+  const members = Number((await one('select count(*)::int as n from public.loyalty_members')).n);
+  assert.ok(members >= 1);
+  let first = true;
+  const r = await processOutbox(db, {
+    enabled: { apple: true, google: true }, passTypeId: 'pass.t',
+    apple: async (t) => ({ sent: t.length, gone: [], failed: 0 }),
+    google: async () => 'ok',
+    googleMessage: async () => { const v = first ? 'ok' : 'missing'; first = false; return v; },
+    googleExpire: async () => 'ok',
+  });
+  assert.equal(r.failed, 0);
+  const appleTokens = Number((await one("select count(distinct push_token)::int as n from public.wallet_registrations where serial ~ '^[a-f0-9]{32}$'")).n);
+  assert.equal((await one('select recipients from public.wallet_promos where id = $1', [promoId])).recipients, appleTokens + 1);
+});

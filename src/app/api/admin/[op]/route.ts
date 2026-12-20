@@ -8,7 +8,8 @@
 import type { PoolClient } from 'pg';
 import { ADMIN_OPERATIONS, type AdminOperation } from '../../../../lib/server/adminOps';
 import { AdminAuthError, requireAdmin } from '../../../../lib/server/adminAuth';
-import { transaction } from '../../../../lib/server/db';
+import { getPool, transaction } from '../../../../lib/server/db';
+import { WALLET_OPS, processOutbox } from '../../../../lib/server/walletOutbox';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,7 +22,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ op:
   const run = (ADMIN_OPERATIONS as Record<string, (client: PoolClient, input: never) => Promise<unknown>>)[op];
   if (!Object.hasOwn(ADMIN_OPERATIONS, op) || !run) return Response.json({ error: 'Operación desconocida.' }, { status: 404 });
   try {
-    await requireAdmin(request);
+    const adminUser = await requireAdmin(request);
     const text = await request.text();
     if (text.length > MAX_BODY) return Response.json({ error: 'La solicitud es demasiado grande.' }, { status: 413 });
     let input: unknown;
@@ -31,7 +32,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ op:
       return Response.json({ error: 'Solicitud inválida.' }, { status: 400 });
     }
     if (!input || typeof input !== 'object') return Response.json({ error: 'Solicitud inválida.' }, { status: 400 });
+    // El autor de una novedad sale de la sesión verificada, nunca del cuerpo.
+    if (op === 'wallet-promo') (input as Record<string, unknown>).adminId = adminUser.email || adminUser.id;
     const result = await transaction((client) => run(client, input as never));
+    // Los avisos a Apple/Google salen después del commit; si fallan quedan pendientes en la cola.
+    if (WALLET_OPS.has(op)) void processOutbox(getPool()).catch((error) => console.error('[wallet/outbox]', error instanceof Error ? error.message : 'error'));
     return Response.json({ ok: true, result: result ?? null });
   } catch (error) {
     if (error instanceof AdminAuthError) return Response.json({ error: error.message }, { status: error.status });

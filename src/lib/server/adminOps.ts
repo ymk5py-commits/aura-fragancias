@@ -259,6 +259,8 @@ export const ADMIN_OPERATIONS = {
   'loyalty-adjust': loyaltyAdjust,
   'loyalty-delete': loyaltyDelete,
   'wallet-promo': walletPromo,
+  // No cambia nada: la ruta vuelve a procesar la cola de avisos después de la transacción.
+  'wallet-retry': async () => undefined,
 } as const;
 
 export { createMember };

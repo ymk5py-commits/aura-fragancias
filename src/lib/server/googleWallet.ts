@@ -113,7 +113,7 @@ async function accessToken(cfg: GoogleConfig, fetchImpl: FetchLike): Promise<str
   return cachedToken.value;
 }
 
-async function call(cfg: GoogleConfig, fetchImpl: FetchLike, method: string, path: string, body: unknown): Promise<'ok' | 'missing'> {
+async function call(cfg: GoogleConfig, fetchImpl: FetchLike, method: string, path: string, body: unknown, okStatuses: number[] = []): Promise<'ok' | 'missing'> {
   const token = await accessToken(cfg, fetchImpl);
   const res = await fetchImpl(`${API}/${path}`, {
     method,
@@ -121,6 +121,7 @@ async function call(cfg: GoogleConfig, fetchImpl: FetchLike, method: string, pat
     body: JSON.stringify(body),
   });
   if (res.status === 404) return 'missing';
+  if (okStatuses.includes(res.status)) return 'ok';
   if (!res.ok) throw new Error(`Google Wallet respondió ${res.status}.`);
   return 'ok';
 }
@@ -132,11 +133,12 @@ export async function googleUpdate(kind: PassKind, data: LoyaltyMember | GiftCar
     : call(cfg, fetchImpl, 'PATCH', `giftCardObject/${encodeURIComponent(giftObjectId(cfg, data.id))}`, giftObject(data as GiftCard, cfg));
 }
 
-export async function googleMessage(serial: string, promo: { title: string; body: string }, fetchImpl: FetchLike = fetch): Promise<'ok' | 'missing'> {
+/** El id del mensaje es fijo por promo: si se reintenta, Google responde 409 y no se repite el aviso. */
+export async function googleMessage(serial: string, promo: { id: string; title: string; body: string }, fetchImpl: FetchLike = fetch): Promise<'ok' | 'missing'> {
   const cfg = googleConfigOrThrow();
   return call(cfg, fetchImpl, 'POST', `loyaltyObject/${encodeURIComponent(loyaltyObjectId(cfg, serial))}/addMessage`, {
-    message: { id: `novedad-${Date.now()}`, header: promo.title, body: promo.body, messageType: 'TEXT_AND_NOTIFY' },
-  });
+    message: { id: `novedad-${promo.id}`, header: promo.title, body: promo.body, messageType: 'TEXT_AND_NOTIFY' },
+  }, [409]);
 }
 
 export async function googleExpire(serial: string, fetchImpl: FetchLike = fetch): Promise<'ok' | 'missing'> {

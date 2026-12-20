@@ -18,17 +18,20 @@ export async function sendApplePush(
     await Promise.all(tokens.map((token) => new Promise<void>((resolve) => {
       const request = session.request({ ':method': 'POST', ':path': `/3/device/${token}`, 'apns-topic': cfg.passTypeId, 'content-type': 'application/json' });
       request.setTimeout(10_000, () => request.close(constants.NGHTTP2_CANCEL));
-      let counted = false;
-      request.on('response', (headers) => {
-        counted = true;
-        const status = Number(headers[':status']);
-        if (status === 200) result.sent++;
-        else if (status === 410) result.gone.push(token);
-        else result.failed++;
-      });
+      let status = 0;
+      let reply = '';
+      request.on('response', (headers) => { status = Number(headers[':status']); });
+      request.setEncoding('utf8');
+      request.on('data', (chunk: string) => { if (reply.length < 1000) reply += chunk; });
       request.on('error', () => undefined);
-      request.on('close', () => { if (!counted) result.failed++; resolve(); });
-      request.resume();
+      request.on('close', () => {
+        let reason = '';
+        try { reason = String((JSON.parse(reply) as { reason?: unknown }).reason ?? ''); } catch { /* sin cuerpo */ }
+        if (status === 200) result.sent++;
+        else if (status === 410 || (status === 400 && reason === 'BadDeviceToken')) result.gone.push(token);
+        else result.failed++;
+        resolve();
+      });
       request.end('{}');
     })));
   } finally {

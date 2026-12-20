@@ -588,3 +588,34 @@ test('billetera: el usuario del servidor (aura_server) puede usar las tablas y l
     client.release();
   }
 });
+
+test('billetera: una promo se manda una sola vez aunque falle un destinatario', async () => {
+  const { processOutbox, outboxPending } = loadTs('src/lib/server/walletOutbox.ts');
+  await db.query('update public.wallet_outbox set done_at = now()');
+  await db.query('delete from public.wallet_promos');
+  const { promoId } = await runL('walletPromo', { title: 'Una vez', body: 'Solo una vez', adminId: 'admin-1' });
+  const ids = [];
+  let n = 0;
+  const deps = {
+    enabled: { apple: true, google: true }, passTypeId: 'pass.t',
+    apple: async (t) => ({ sent: Math.max(0, t.length - 1), gone: [], failed: t.length ? 1 : 0 }),
+    google: async () => 'ok', googleExpire: async () => 'ok',
+    googleMessage: async (serial, promo) => { ids.push(promo.id); n++; if (n === 2) throw new Error('Google 503'); return 'ok'; },
+  };
+  const r = await processOutbox(db, deps);
+  assert.equal(r.failed, 0);
+  assert.equal(await outboxPending(db), 0);
+  assert.ok(ids.every((id) => id === promoId));
+  const calls = n;
+  await processOutbox(db, deps);
+  assert.equal(n, calls, 'no se reenvía');
+  const row = await one('select recipients from public.wallet_promos where id = $1', [promoId]);
+  assert.ok(row.recipients >= 1);
+});
+
+test('billetera: un pase acepta como mucho 10 dispositivos', async () => {
+  const { pgWalletStore } = loadTs('src/lib/server/appleService.ts');
+  const store = pgWalletStore(db);
+  for (let i = 0; i < 12; i++) await store.register(`capdev${i}`, 'pass.cap', 'cap-serial', `captok${i}`);
+  assert.equal(await count('wallet_registrations', "serial = 'cap-serial'"), 10);
+});

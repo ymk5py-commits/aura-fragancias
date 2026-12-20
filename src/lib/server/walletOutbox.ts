@@ -64,19 +64,39 @@ export async function processOutbox(pool: Pool, deps: OutboxDeps = {}): Promise<
         } else if (row.kind === 'expire') {
           if (enabled.google) await expire(row.serial);
         } else {
-          const promo = (await client.query('select title, body from public.wallet_promos where id = $1', [row.serial])).rows[0];
+          // Una novedad se manda una sola vez: los errores de cada destinatario se anotan pero no se reintenta,
+          // para no repetir el aviso a todos (el tope es una por semana).
+          const promo = (await client.query('select id, title, body from public.wallet_promos where id = $1', [row.serial])).rows[0];
+          const problems: string[] = [];
           if (promo) {
+            const content = { id: String(promo.id), title: String(promo.title), body: String(promo.body) };
             const tokens = (await client.query(
               "select distinct push_token from public.wallet_registrations where pass_type_id = $1 and serial ~ '^[a-f0-9]{32}$'",
               [passTypeId],
             )).rows.map((r) => String(r.push_token));
-            let reached = await push(tokens);
+            let reached = 0;
+            if (enabled.apple && tokens.length) {
+              try {
+                const r = await apple(tokens);
+                for (const token of r.gone) await store.dropToken(token);
+                reached += r.sent;
+                if (r.failed) problems.push(`Apple: ${r.failed} sin entregar`);
+              } catch (error) { problems.push(`Apple: ${error instanceof Error ? error.message : 'error'}`); }
+            }
             if (enabled.google) {
               const members = (await client.query('select id from public.loyalty_members order by created_at')).rows.map((r) => String(r.id));
-              for (const id of members) if (kindOfSerial(id) === 'loyalty' && (await message(id, { title: String(promo.title), body: String(promo.body) })) === 'ok') reached++;
+              let googleErrors = 0;
+              for (const id of members) {
+                if (kindOfSerial(id) !== 'loyalty') continue;
+                try { if ((await message(id, content)) === 'ok') reached++; } catch { googleErrors++; }
+              }
+              if (googleErrors) problems.push(`Google: ${googleErrors} sin entregar`);
             }
             await client.query('update public.wallet_promos set recipients = $1 where id = $2', [reached, row.serial]);
           }
+          await client.query('update public.wallet_outbox set done_at = now(), last_error = $1 where id = $2', [problems.join(' · ').slice(0, 300) || null, row.id]);
+          result.done++;
+          continue;
         }
         await client.query('update public.wallet_outbox set done_at = now(), last_error = null where id = $1', [row.id]);
         result.done++;

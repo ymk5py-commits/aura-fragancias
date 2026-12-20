@@ -21,6 +21,7 @@ export type WalletStore = {
 
 type Reply = { status: number; body?: string | Buffer; headers?: Record<string, string> };
 
+const MAX_DEVICES_PER_PASS = 10;
 const SEGMENT = /^[A-Za-z0-9._-]{1,128}$/;
 export const kindOfSerial = (serial: string): PassKind => (/^[a-f0-9]{32}$/.test(serial) ? 'loyalty' : 'gift');
 
@@ -89,10 +90,14 @@ export async function latestPromo(pool: Pool): Promise<{ title: string; body: st
 export function pgWalletStore(pool: Pool): WalletStore {
   return {
     async register(device, passType, serial, pushToken) {
+      // Como mucho 10 dispositivos por pase: evita que alguien con el token llene la tabla.
       const r = await pool.query(
-        `insert into public.wallet_registrations (device_id, pass_type_id, serial, push_token) values ($1, $2, $3, $4)
+        `insert into public.wallet_registrations (device_id, pass_type_id, serial, push_token)
+         select $1, $2, $3, $4
+         where exists (select 1 from public.wallet_registrations where device_id = $1 and pass_type_id = $2 and serial = $3)
+            or (select count(*) from public.wallet_registrations where serial = $3) < $5
          on conflict (device_id, pass_type_id, serial) do update set push_token = excluded.push_token returning (xmax = 0) as inserted`,
-        [device, passType, serial, pushToken],
+        [device, passType, serial, pushToken, MAX_DEVICES_PER_PASS],
       );
       return Boolean(r.rows[0]?.inserted);
     },

@@ -364,3 +364,25 @@ test('WhatsApp de la Gift Card: suma el enlace de la billetera solo si existe', 
   assert.doesNotMatch(without, /Guardala en tu celular/);
   assert.match(without, /Código: AURA-B/);
 });
+
+// ---------------------------------------------------------------- revisión final
+test('Google: la novedad usa un id fijo por promo y un 409 (ya enviada) cuenta como ok', () => withEnv(googleEnv, async () => {
+  google.resetGoogleToken();
+  const f = fakeFetch((url) => url.includes('oauth2') ? tokenReply() : new Response('{}', { status: 409 }));
+  assert.equal(await google.googleMessage(member.id, { id: 'p1', title: 'T', body: 'B' }, f), 'ok');
+  assert.equal(JSON.parse(f.calls.find((c) => c.url.endsWith('/addMessage')).init.body).message.id, 'novedad-p1');
+}));
+
+test('APNs: 400 BadDeviceToken cuenta como token caído', () => withEnv(appleTestEnv, async () => {
+  const server = http2.createServer();
+  server.on('stream', (stream, headers) => {
+    if (headers[':path'].endsWith('/tok-bad')) { stream.respond({ ':status': 400, 'content-type': 'application/json' }); stream.end(JSON.stringify({ reason: 'BadDeviceToken' })); }
+    else if (headers[':path'].endsWith('/tok-topic')) { stream.respond({ ':status': 400, 'content-type': 'application/json' }); stream.end(JSON.stringify({ reason: 'TopicDisallowed' })); }
+    else { stream.respond({ ':status': 200 }); stream.end(); }
+  });
+  await new Promise((r) => server.listen(0, r));
+  try {
+    const r = await apns.sendApplePush(['tok-ok', 'tok-bad', 'tok-topic'], cfg.appleConfig(), `http://127.0.0.1:${server.address().port}`);
+    assert.deepEqual(r, { sent: 1, gone: ['tok-bad'], failed: 1 });
+  } finally { server.close(); }
+}));

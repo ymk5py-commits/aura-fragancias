@@ -63,3 +63,69 @@ test('Google: null si falta alguna variable; Apple y Google se apagan sin WALLET
   withEnv({ ...g, GOOGLE_WALLET_SA_KEY: undefined }, () => assert.equal(cfg.googleConfig(), null));
   withEnv({ ...g, ...appleEnv, WALLET_SECRET: undefined }, () => assert.deepEqual(cfg.walletEnabled(), { any: false, apple: false, google: false }));
 });
+
+// ---------------------------------------------------------------- Task 4: pase de Apple
+import forge from 'node-forge';
+function selfSigned() {
+  const keys = forge.pki.rsa.generateKeyPair(1024);
+  const cert = forge.pki.createCertificate();
+  cert.publicKey = keys.publicKey;
+  cert.serialNumber = '01';
+  cert.validity.notBefore = new Date(Date.now() - 86400000);
+  cert.validity.notAfter = new Date(Date.now() + 86400000);
+  const attrs = [{ name: 'commonName', value: 'Aura Test' }];
+  cert.setSubject(attrs);
+  cert.setIssuer(attrs);
+  cert.sign(keys.privateKey, forge.md.sha256.create());
+  return { cert: forge.pki.certificateToPem(cert), key: forge.pki.privateKeyToPem(keys.privateKey) };
+}
+const pki = selfSigned();
+const appleTestEnv = { APPLE_PASS_TYPE_ID: 'pass.store.aura.test', APPLE_TEAM_ID: 'TEAM123456', APPLE_PASS_CERT: b64(pki.cert), APPLE_PASS_KEY: b64(pki.key), APPLE_WWDR_CERT: b64(pki.cert), APPLE_PASS_KEY_PASSPHRASE: undefined };
+const applePass = loadTs('src/lib/server/applePass.ts');
+const member = { id: 'a'.repeat(32), name: 'Ana Benítez', phone: '0981123456', stamps: 4, rewardsAvailable: 1, rewardsRedeemed: 0, consentAt: '', createdAt: '', updatedAt: '' };
+const now = Date.now();
+const card = { id: 'gift1_0_0', code: 'AURA-' + 'B'.repeat(32), orderId: 'gift1', orderCode: 'AURA-GIFT01', customer: 'Luis Pérez', phone: '0981000000', amount: 200000, balance: 150000, activatedAt: now, expiresAt: now + 60 * 86400000, status: 'activa', recipient: 'Ana', sender: 'Luis', message: 'Feliz cumple' };
+const field = (json, key) => ['headerFields', 'primaryFields', 'secondaryFields', 'auxiliaryFields', 'backFields'].flatMap((k) => json.storeCard[k] || []).find((f) => f.key === key);
+
+test('Apple: tarjeta de sellos con 4 sellos y su aviso', () => withEnv(appleTestEnv, () => {
+  const json = applePass.loyaltyPassJson(member);
+  assert.equal(json.serialNumber, member.id);
+  assert.equal(json.passTypeIdentifier, 'pass.store.aura.test');
+  assert.equal(json.webServiceURL, 'https://www.aurafragancias.store/api/wallet/apple');
+  assert.equal(json.authenticationToken, cfg.passToken('loyalty', member.id));
+  assert.deepEqual([field(json, 'sellos').value, field(json, 'sellos').changeMessage], ['4 de 6', 'Ya tenés %@ sellos']);
+  assert.equal(field(json, 'premios').value, 1);
+  assert.equal(json.barcodes[0].message, member.id);
+  assert.equal(json.locations, undefined);
+  assert.equal(field(json, 'novedad').changeMessage, '%@');
+}));
+
+test('Apple: la novedad va al dorso y la ubicación del local solo si está configurada', () => withEnv({ ...appleTestEnv, WALLET_STORE_LAT: '-25.2867', WALLET_STORE_LNG: '-57.6470' }, () => {
+  const json = applePass.loyaltyPassJson(member, { title: 'Navidad', body: 'Decants 2x1' });
+  assert.equal(field(json, 'novedad').value, 'Navidad: Decants 2x1');
+  assert.deepEqual(json.locations, [{ latitude: -25.2867, longitude: -57.647 }]);
+}));
+
+test('Apple: Gift Card con saldo, vencimiento y QR del código', () => withEnv(appleTestEnv, () => {
+  const json = applePass.giftPassJson(card);
+  assert.equal(field(json, 'saldo').value, 'Gs. 150.000');
+  assert.equal(field(json, 'saldo').changeMessage, 'Tu saldo ahora es %@');
+  assert.ok(field(json, 'vence'));
+  assert.equal(json.barcodes[0].message, card.code);
+  assert.equal(json.voided, undefined);
+  assert.equal(json.expirationDate, new Date(card.expiresAt).toISOString());
+  assert.equal(applePass.giftPassJson({ ...card, status: 'anulada' }).voided, true);
+  assert.equal(applePass.giftPassJson({ ...card, expiresAt: now - 1 }).voided, true);
+}));
+
+test('Apple: el pase firmado es un zip con manifest, firma e imágenes', () => withEnv(appleTestEnv, async () => {
+  const zip = await applePass.buildApplePass('loyalty', member);
+  assert.ok(Buffer.isBuffer(zip));
+  assert.equal(zip.subarray(0, 2).toString(), 'PK');
+  const names = zip.toString('latin1');
+  for (const name of ['pass.json', 'manifest.json', 'signature', 'icon.png', 'logo@2x.png', 'strip@2x.png']) assert.ok(names.includes(name), name);
+}));
+
+test('Apple: sin configuración no se arma el pase', () => withEnv({ APPLE_PASS_CERT: undefined }, async () => {
+  await assert.rejects(applePass.buildApplePass('loyalty', member), /Apple Wallet no está configurado/);
+}));

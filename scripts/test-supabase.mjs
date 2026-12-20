@@ -476,3 +476,22 @@ test('billetera: canje de Gift Card encola un aviso', async () => {
   await run('redeemGiftCard', { id: card.id, amount: 10000, reference: 'VENTA-LP', operationId: 'redeem-wallet-1' });
   assert.equal(await count('wallet_outbox', "kind = 'gift' and serial = $1 and done_at is null", [card.id]), 1);
 });
+
+test('billetera: la base de Apple registra, lista cambios desde una marca y borra tokens caídos', async () => {
+  const { pgWalletStore } = loadTs('src/lib/server/appleService.ts');
+  const store = pgWalletStore(db);
+  const id = (await one("select id from public.loyalty_members where phone = '0991555111'")).id;
+  assert.equal(await store.register('devA', 'pass.t', id, 'tokA'), true);
+  assert.equal(await store.register('devA', 'pass.t', id, 'tokA2'), false);
+  const first = await store.serialsSince('devA', 'pass.t');
+  assert.deepEqual(first.serials, [id]);
+  assert.deepEqual((await store.serialsSince('devA', 'pass.t', first.lastUpdated)).serials, []);
+  await runL('loyaltyAdjust', { memberId: id, delta: 1, reason: 'Prueba', operationId: 'op-apple-store' });
+  assert.deepEqual((await store.serialsSince('devA', 'pass.t', first.lastUpdated)).serials, [id]);
+  assert.deepEqual(await store.pushTokens('pass.t', id), ['tokA2']);
+  const loaded = await store.loadPass('loyalty', id);
+  assert.equal(loaded.data.id, id);
+  assert.equal(loaded.promo.title, 'Navidad');
+  await store.dropToken('tokA2');
+  assert.deepEqual(await store.pushTokens('pass.t', id), []);
+});

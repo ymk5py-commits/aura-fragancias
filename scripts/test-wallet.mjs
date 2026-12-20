@@ -129,3 +129,92 @@ test('Apple: el pase firmado es un zip con manifest, firma e imágenes', () => w
 test('Apple: sin configuración no se arma el pase', () => withEnv({ APPLE_PASS_CERT: undefined }, async () => {
   await assert.rejects(applePass.buildApplePass('loyalty', member), /Apple Wallet no está configurado/);
 }));
+
+// ---------------------------------------------------------------- Task 5: servicio web de Apple y avisos
+import http2 from 'node:http2';
+const appleService = loadTs('src/lib/server/appleService.ts');
+const apns = loadTs('src/lib/server/apns.ts');
+function memoryStore() {
+  const regs = new Map();
+  const passes = new Map([[member.id, { kind: 'loyalty', data: member, updatedAt: 1000 }], [card.id, { kind: 'gift', data: card, updatedAt: 2000 }]]);
+  return {
+    regs, passes,
+    async register(dev, type, serial, push) { const k = `${dev}|${type}|${serial}`; const isNew = !regs.has(k); regs.set(k, push); return isNew; },
+    async unregister(dev, type, serial) { regs.delete(`${dev}|${type}|${serial}`); },
+    async serialsSince(dev, type, since) {
+      const mine = [...regs.keys()].filter((k) => k.startsWith(`${dev}|${type}|`)).map((k) => k.split('|')[2]);
+      const changed = mine.filter((s) => passes.has(s) && (!since || passes.get(s).updatedAt > Number(since)));
+      return { serials: changed, lastUpdated: String(Math.max(0, ...changed.map((s) => passes.get(s).updatedAt))) };
+    },
+    async loadPass(kind, serial) { const p = passes.get(serial); return p && p.kind === kind ? { data: p.data, updatedAt: new Date(p.updatedAt) } : null; },
+    async pushTokens() { return []; },
+    async dropToken() {},
+  };
+}
+const auth = (kind, serial) => new Headers({ authorization: `ApplePass ${cfg.passToken(kind, serial)}` });
+const T = 'pass.store.aura.test';
+const call = (store, method, path, headers = new Headers(), body = '', query = '') => appleService.handle(method, path.split('/'), headers, body, new URLSearchParams(query), store);
+
+test('Apple web: registro nuevo 201, repetido 200, baja 200', () => withEnv(appleTestEnv, async () => {
+  const store = memoryStore();
+  const path = `devices/dev1/registrations/${T}/${member.id}`;
+  assert.equal((await call(store, 'POST', path, auth('loyalty', member.id), JSON.stringify({ pushToken: 'tok1' }))).status, 201);
+  assert.equal((await call(store, 'POST', path, auth('loyalty', member.id), JSON.stringify({ pushToken: 'tok1' }))).status, 200);
+  assert.equal(store.regs.get(`dev1|${T}|${member.id}`), 'tok1');
+  assert.equal((await call(store, 'DELETE', path, auth('loyalty', member.id))).status, 200);
+  assert.equal(store.regs.size, 0);
+}));
+
+test('Apple web: token incorrecto, tipo ajeno o pase inexistente dan 401 sin cuerpo', () => withEnv(appleTestEnv, async () => {
+  const store = memoryStore();
+  const bad = await call(store, 'POST', `devices/dev1/registrations/${T}/${member.id}`, auth('gift', member.id), JSON.stringify({ pushToken: 'tok1' }));
+  assert.equal(bad.status, 401);
+  assert.equal(bad.body, undefined);
+  assert.equal((await call(store, 'POST', `devices/dev1/registrations/pass.otro/${member.id}`, auth('loyalty', member.id), JSON.stringify({ pushToken: 'tok1' }))).status, 401);
+  assert.equal((await call(store, 'GET', `passes/${T}/${'c'.repeat(32)}`, auth('loyalty', 'c'.repeat(32)))).status, 401);
+  assert.equal(store.regs.size, 0);
+}));
+
+test('Apple web: series cambiadas desde una fecha (200) o ninguna (204)', () => withEnv(appleTestEnv, async () => {
+  const store = memoryStore();
+  await call(store, 'POST', `devices/dev1/registrations/${T}/${member.id}`, auth('loyalty', member.id), JSON.stringify({ pushToken: 'tok1' }));
+  const first = await call(store, 'GET', `devices/dev1/registrations/${T}`);
+  assert.equal(first.status, 200);
+  assert.deepEqual(JSON.parse(first.body), { serialNumbers: [member.id], lastUpdated: '1000' });
+  assert.equal((await call(store, 'GET', `devices/dev1/registrations/${T}`, new Headers(), '', 'passesUpdatedSince=1000')).status, 204);
+}));
+
+test('Apple web: el pase actualizado se entrega firmado con Last-Modified', () => withEnv(appleTestEnv, async () => {
+  const r = await call(memoryStore(), 'GET', `passes/${T}/${card.id}`, auth('gift', card.id));
+  assert.equal(r.status, 200);
+  assert.equal(r.headers['content-type'], 'application/vnd.apple.pkpass');
+  assert.equal(r.headers['last-modified'], new Date(2000).toUTCString());
+  assert.equal(Buffer.from(r.body).subarray(0, 2).toString(), 'PK');
+}));
+
+test('Apple web: el registro de errores se recorta y responde 200', () => withEnv(appleTestEnv, async () => {
+  const warn = console.warn; const seen = [];
+  console.warn = (...a) => seen.push(a.join(' '));
+  try { assert.equal((await call(memoryStore(), 'POST', 'log', new Headers(), JSON.stringify({ logs: ['x'.repeat(5000)] }))).status, 200); }
+  finally { console.warn = warn; }
+  assert.ok(seen.length === 1 && seen[0].length <= 2100);
+}));
+
+test('Apple web: ruta desconocida 404', () => withEnv(appleTestEnv, async () => assert.equal((await call(memoryStore(), 'GET', 'otra/cosa')).status, 404)));
+
+test('APNs: 200 cuenta como enviado y 410 como token caído', () => withEnv(appleTestEnv, async () => {
+  const server = http2.createServer();
+  const seen = [];
+  server.on('stream', (stream, headers) => {
+    seen.push(headers);
+    stream.respond({ ':status': headers[':path'].endsWith('/tok-gone') ? 410 : 200 });
+    stream.end();
+  });
+  await new Promise((r) => server.listen(0, r));
+  try {
+    const r = await apns.sendApplePush(['tok-ok', 'tok-gone'], cfg.appleConfig(), `http://127.0.0.1:${server.address().port}`);
+    assert.deepEqual(r, { sent: 1, gone: ['tok-gone'], failed: 0 });
+    assert.equal(seen[0]['apns-topic'], T);
+    assert.equal(seen[0][':method'], 'POST');
+  } finally { server.close(); }
+}));

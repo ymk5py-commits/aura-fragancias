@@ -278,3 +278,79 @@ test('Google: un 500 lanza sin mostrar la clave; la novedad usa TEXT_AND_NOTIFY'
   assert.equal(await google.googleExpire(member.id, ok), 'ok');
   assert.equal(JSON.parse(ok.calls.at(-1).init.body).state, 'EXPIRED');
 }));
+
+// ---------------------------------------------------------------- Task 8: alta y descarga de pases
+const signupMod = loadTs('src/lib/server/walletSignup.ts');
+const passRoute = loadTs('src/lib/server/walletPassRoute.ts');
+function fakeCreate() {
+  const phones = new Map();
+  const fn = async ({ name, phone }) => {
+    const digits = phone.replace(/\D/g, '').replace(/^595/, '0');
+    if (phones.has(digits)) return { exists: true };
+    const id = String(phones.size + 1).padStart(32, 'a');
+    phones.set(digits, { id, name });
+    return { id };
+  };
+  return fn;
+}
+const body = (o) => JSON.stringify(o);
+
+test('alta: nueva devuelve el enlace firmado; mismo celular escrito distinto da 409 sin datos', () => withEnv({ WALLET_SECRET: SECRET }, async () => {
+  signupMod.resetSignupLimits();
+  const create = fakeCreate();
+  const ok = await signupMod.signup(body({ name: 'Ana Benítez', phone: '0981 123 456', consent: true }), '1.1.1.1', create);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.url, cfg.walletPath('loyalty', 'a'.repeat(31) + '1'));
+  const again = await signupMod.signup(body({ name: 'Otra Persona', phone: '+595 981 123 456', consent: true }), '1.1.1.2', create);
+  assert.equal(again.status, 409);
+  assert.deepEqual(again.body, { error: 'Ese celular ya tiene tarjeta. Escribinos por WhatsApp y te la reenviamos.' });
+}));
+
+test('alta: sin consentimiento, nombre o celular inválido da 400', () => withEnv({ WALLET_SECRET: SECRET }, async () => {
+  signupMod.resetSignupLimits();
+  const create = fakeCreate();
+  assert.equal((await signupMod.signup(body({ name: 'Ana Benítez', phone: '0981123456' }), '2.2.2.2', create)).status, 400);
+  assert.equal((await signupMod.signup(body({ name: 'A', phone: '0981123456', consent: true }), '2.2.2.2', create)).status, 400);
+  assert.equal((await signupMod.signup(body({ name: 'Ana Benítez', phone: '123', consent: true }), '2.2.2.2', create)).status, 400);
+  assert.equal((await signupMod.signup('no es json', '2.2.2.2', create)).status, 400);
+  assert.equal((await signupMod.signup('x'.repeat(3000), '2.2.2.2', create)).status, 413);
+}));
+
+test('alta: el sexto intento de la misma IP en una hora da 429', () => withEnv({ WALLET_SECRET: SECRET }, async () => {
+  signupMod.resetSignupLimits();
+  const create = fakeCreate();
+  const t0 = 1_000_000;
+  for (let i = 0; i < 5; i++) assert.notEqual((await signupMod.signup(body({ name: 'Ana Benítez', phone: `098100000${i}`, consent: true }), '3.3.3.3', create, t0 + i)).status, 429);
+  assert.deepEqual(await signupMod.signup(body({ name: 'Ana Benítez', phone: '0981000009', consent: true }), '3.3.3.3', create, t0 + 10), { status: 429, body: { error: 'Demasiados intentos. Probá de nuevo en un rato.' } });
+  assert.equal((await signupMod.signup(body({ name: 'Ana Benítez', phone: '0981000009', consent: true }), '3.3.3.3', create, t0 + 3_600_001)).status, 200);
+}));
+
+test('alta: sin WALLET_SECRET da 404', () => withEnv({ WALLET_SECRET: undefined }, async () => {
+  assert.equal((await signupMod.signup(body({ name: 'Ana Benítez', phone: '0981123456', consent: true }), '4.4.4.4', fakeCreate())).status, 404);
+}));
+
+test('descarga: firma cambiada y serial inexistente dan el mismo 404', () => withEnv({ ...appleTestEnv, ...googleEnv }, async () => {
+  const store = memoryStore();
+  const good = cfg.passToken('gift', card.id);
+  const bad = (good[0] === 'a' ? 'b' : 'a') + good.slice(1);
+  const r1 = await passRoute.passDownload('regalo', card.id, bad, false, store);
+  const ghost = 'zz_0_0';
+  const r2 = await passRoute.passDownload('regalo', ghost, cfg.passToken('gift', ghost), false, store);
+  assert.deepEqual([r1.status, r2.status], [404, 404]);
+  assert.equal(r1.body, r2.body);
+  assert.equal((await passRoute.passDownload('otro', card.id, good, false, store)).status, 404);
+}));
+
+test('descarga: Apple devuelve el .pkpass y Google redirige al enlace de guardado', () => withEnv({ ...appleTestEnv, ...googleEnv }, async () => {
+  const store = memoryStore();
+  const apple = await passRoute.passDownload('tarjeta', member.id, cfg.passToken('loyalty', member.id), false, store);
+  assert.equal(apple.status, 200);
+  assert.equal(apple.headers['content-type'], 'application/vnd.apple.pkpass');
+  const g = await passRoute.passDownload('tarjeta', member.id, cfg.passToken('loyalty', member.id), true, store);
+  assert.equal(g.status, 302);
+  assert.match(g.headers.location, /^https:\/\/pay\.google\.com\/gp\/v\/save\//);
+}));
+
+test('descarga: sin Apple configurado el pase de Apple da 404', () => withEnv({ ...googleEnv, APPLE_PASS_CERT: undefined }, async () => {
+  assert.equal((await passRoute.passDownload('tarjeta', member.id, cfg.passToken('loyalty', member.id), false, memoryStore())).status, 404);
+}));

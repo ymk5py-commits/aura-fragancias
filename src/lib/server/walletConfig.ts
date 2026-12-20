@@ -49,6 +49,14 @@ export function verifyPassToken(kind: PassKind, serial: string, token: unknown):
   return timingSafeEqual(Buffer.from(passToken(kind, serial), 'hex'), Buffer.from(token, 'hex'));
 }
 
-export function walletLink(kind: PassKind, serial: string): string {
-  return `${SITE}/billetera/${kind === 'gift' ? 'regalo' : 'tarjeta'}/${serial}/${passToken(kind, serial)}`;
+/** Ruta firmada de la página del pase (relativa, para usar dentro de la misma web). */
+export function walletPath(kind: PassKind, serial: string): string {
+  return `/billetera/${kind === 'gift' ? 'regalo' : 'tarjeta'}/${serial}/${passToken(kind, serial)}`;
 }
+
+/** Enlace completo para mandar por WhatsApp. */
+export function walletLink(kind: PassKind, serial: string): string {
+  return `${SITE}${walletPath(kind, serial)}`;
+}
+
+export const kindFromRouteType = (tipo: string): PassKind | null => (tipo === 'tarjeta' ? 'loyalty' : tipo === 'regalo' ? 'gift' : null);

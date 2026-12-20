@@ -11,6 +11,8 @@
     "test:erp": "node --test scripts/test-erp.mjs",
     "test:whatsapp": "npm --prefix functions test",
     "test:gift-cards": "node --test scripts/test-gift-cards.mjs",
+    "test:loyalty": "node --test scripts/test-loyalty.mjs",
+    "test:wallet": "node --test scripts/test-wallet.mjs",
     "test:labels": "node --test scripts/test-labels.mjs",
     "test:images": "node --test scripts/test-images.mjs",
     "test:artwork": "node --test scripts/test-product-artwork.mjs",

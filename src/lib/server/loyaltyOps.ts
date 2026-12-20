@@ -146,11 +146,14 @@ export async function createMember(client: PoolClient, input: { name: string; ph
 export async function loyaltyStamp(client: PoolClient, input: { memberId: string; saleId: string; operationId?: string }) {
   const saleId = String(input.saleId ?? '').trim();
   if (!SAFE_ID.test(saleId)) throw new Error('Esa venta no existe o está anulada.');
-  const sale = (await client.query('select id, status, source_order_id from public.sales where id = $1', [saleId])).rows[0];
+  const sale = (await client.query('select id, status, source_order_id, phone from public.sales where id = $1', [saleId])).rows[0];
   if (!sale || sale.status === 'anulada') throw new Error('Esa venta no existe o está anulada.');
   if (sale.source_order_id) throw new Error('Las ventas web suman el sello solas al confirmar el pedido.');
   const changed = await setSourceStamp(client, { memberId: input.memberId, source: `venta:${saleId}`, active: true, kind: 'venta', reference: saleId });
-  return { changed };
+  // Aviso para el panel (no bloquea): null si la venta no tiene celular cargado.
+  const salePhone = normalizePhone(String(sale.phone ?? ''));
+  const memberPhone = (await client.query('select phone from public.loyalty_members where id = $1', [input.memberId])).rows[0]?.phone;
+  return { changed, phoneMatches: salePhone ? salePhone === memberPhone : null };
 }
 
 export async function loyaltyRedeem(client: PoolClient, input: { memberId: string; operationId: string }) {

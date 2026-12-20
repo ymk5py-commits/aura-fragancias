@@ -24,6 +24,7 @@ export default function AdminWallet() {
   const [selected, setSelected] = useState<{ member: WalletMember; events: WalletEvent[] } | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [warn, setWarn] = useState('');
   const [busy, setBusy] = useState(false);
   const [saleId, setSaleId] = useState('');
   const [reason, setReason] = useState('');
@@ -49,7 +50,7 @@ export default function AdminWallet() {
 
   async function act(run: () => Promise<unknown>, ok: string) {
     if (busy || !selected) return;
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setError(''); setNotice(''); setWarn('');
     try { await run(); await Promise.all([open(selected.member.id), loadSummary(), search(query)]); setNotice(ok); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
@@ -87,6 +88,7 @@ export default function AdminWallet() {
     </div>}
     {error && <p role="alert" className="bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     {notice && <p role="status" className="bg-green-50 p-3 text-sm text-green-800">{notice}</p>}
+    {warn && <p role="alert" className="bg-amber-50 p-3 text-sm text-amber-900">{warn}</p>}
 
     <label className="relative block max-w-lg"><span className="sr-only">Buscar miembro</span><Search size={16} className="absolute left-3 top-4 text-zinc-400" /><input className={`${input} pl-9`} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Celular o nombre" /></label>
     <div className="grid items-start gap-5 lg:grid-cols-[1fr_1.2fr]">
@@ -108,7 +110,7 @@ export default function AdminWallet() {
           <button type="button" className={primary} disabled={busy || m.rewardsAvailable === 0} onClick={() => act(async () => { await redeemReward(m.id, opId('redeem')); doneOp('redeem'); }, 'Premio canjeado.')}><Gift size={14} /> Canjear premio</button>
         </div>
 
-        <form className="space-y-2 border-t border-zinc-200 pt-5" onSubmit={(e) => { e.preventDefault(); act(async () => { const r = await stampSale(m.id, saleId.trim()); setSaleId(''); if (!r.changed) throw new Error('Esa venta ya había sumado su sello.'); }, 'Sello sumado.'); }}>
+        <form className="space-y-2 border-t border-zinc-200 pt-5" onSubmit={(e) => { e.preventDefault(); act(async () => { const r = await stampSale(m.id, saleId.trim()); setSaleId(''); if (!r.changed) throw new Error('Esa venta ya había sumado su sello.'); if (r.phoneMatches === false) setWarn('Ojo: el celular de esa venta no es el de este miembro. Si fue un error, usá «Restar 1».'); }, 'Sello sumado.'); }}>
           <h4 className="text-sm font-semibold">Sumar sello por una venta del local o de WhatsApp</h4>
           <p className="text-xs text-zinc-500">Primero registrá la venta en Caja y copiá su número. Una venta suma un solo sello.</p>
           <div className="flex gap-2"><input className={input} required maxLength={128} value={saleId} onChange={(e) => setSaleId(e.target.value)} placeholder="Número de venta de Caja" /><button className={primary} disabled={busy || !saleId.trim()}><Plus size={14} /> Sumar</button></div>

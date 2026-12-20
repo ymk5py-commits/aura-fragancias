@@ -16,7 +16,7 @@ export const walletSummary = () => adminCall<WalletSummary>('wallet-summary', {}
 export const walletMembers = (query: string) => adminCall<WalletMember[]>('wallet-members', { query });
 export const walletMember = (id: string) => adminCall<{ member: WalletMember; events: WalletEvent[] }>('wallet-member', { id });
 export const walletLink = (kind: 'loyalty' | 'gift', serial: string) => adminCall<{ url: string }>('wallet-links', { kind, serial }).then((r) => r.url);
-export const stampSale = (memberId: string, saleId: string) => adminCall<{ changed: boolean }>('loyalty-stamp', { memberId, saleId });
+export const stampSale = (memberId: string, saleId: string) => adminCall<{ changed: boolean; phoneMatches: boolean | null }>('loyalty-stamp', { memberId, saleId });
 export const redeemReward = (memberId: string, operationId: string) => adminCall('loyalty-redeem', { memberId, operationId });
 export const adjustStamps = (memberId: string, delta: 1 | -1, reason: string, operationId: string) => adminCall('loyalty-adjust', { memberId, delta, reason, operationId });
 export const deleteMember = (memberId: string, confirmPhone: string) => adminCall('loyalty-delete', { memberId, confirmPhone });

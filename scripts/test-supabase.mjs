@@ -419,8 +419,8 @@ test('billetera: sello manual pide una venta existente, no web y no anulada; una
   await assert.rejects(runL('loyaltyStamp', { memberId: id, saleId: 'lsAnulada', operationId: 'op-ls-2' }), /no existe o está anulada/);
   await assert.rejects(runL('loyaltyStamp', { memberId: id, saleId: 'web_lp1', operationId: 'op-ls-3' }), /ventas web/);
   const antes = (await miembro(id)).stamps;
-  assert.deepEqual(await runL('loyaltyStamp', { memberId: id, saleId: 'lsLocal', operationId: 'op-ls-4' }), { changed: true });
-  assert.deepEqual(await runL('loyaltyStamp', { memberId: id, saleId: 'lsLocal', operationId: 'op-ls-5' }), { changed: false });
+  assert.deepEqual(await runL('loyaltyStamp', { memberId: id, saleId: 'lsLocal', operationId: 'op-ls-4' }), { changed: true, phoneMatches: true });
+  assert.deepEqual(await runL('loyaltyStamp', { memberId: id, saleId: 'lsLocal', operationId: 'op-ls-5' }), { changed: false, phoneMatches: true });
   assert.equal((await miembro(id)).stamps, antes + 1);
 });
 
@@ -618,4 +618,12 @@ test('billetera: un pase acepta como mucho 10 dispositivos', async () => {
   const store = pgWalletStore(db);
   for (let i = 0; i < 12; i++) await store.register(`capdev${i}`, 'pass.cap', 'cap-serial', `captok${i}`);
   assert.equal(await count('wallet_registrations', "serial = 'cap-serial'"), 10);
+});
+
+test('billetera: el sello manual avisa si el celular de la venta no coincide', async () => {
+  const id = await nuevoSocio('0961222333', 'Aviso Celular');
+  await insert(db, 'sales', { id: 'lsOtro', date: '2026-12-20', customer: 'Otra', phone: '0971999888', channel: 'Mostrador', payment_method: 'Efectivo', status: 'pagada', items: venta.items, discount: 0, delivery_charged: 0, delivery_actual: 0, other_costs: 0, collected: 70000, notes: '' });
+  await insert(db, 'sales', { id: 'lsSinTel', date: '2026-12-20', customer: 'Otra', phone: '', channel: 'Mostrador', payment_method: 'Efectivo', status: 'pagada', items: venta.items, discount: 0, delivery_charged: 0, delivery_actual: 0, other_costs: 0, collected: 70000, notes: '' });
+  assert.deepEqual(await runL('loyaltyStamp', { memberId: id, saleId: 'lsOtro' }), { changed: true, phoneMatches: false });
+  assert.deepEqual(await runL('loyaltyStamp', { memberId: id, saleId: 'lsSinTel' }), { changed: true, phoneMatches: null });
 });

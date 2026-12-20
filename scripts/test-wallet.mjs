@@ -218,3 +218,63 @@ test('APNs: 200 cuenta como enviado y 410 como token caído', () => withEnv(appl
     assert.equal(seen[0][':method'], 'POST');
   } finally { server.close(); }
 }));
+
+// ---------------------------------------------------------------- Task 6: Google Wallet
+import { generateKeyPairSync } from 'node:crypto';
+import { jwtVerify, importSPKI } from 'jose';
+const google = loadTs('src/lib/server/googleWallet.ts');
+const rsa = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
+const googleEnv = { GOOGLE_WALLET_ISSUER_ID: '3388000000000000000', GOOGLE_WALLET_SA_EMAIL: 'wallet@proyecto.iam.gserviceaccount.com', GOOGLE_WALLET_SA_KEY: b64(rsa.privateKey) };
+function fakeFetch(handler) {
+  const calls = [];
+  const fn = async (url, init = {}) => { calls.push({ url: String(url), init }); return handler(String(url), init); };
+  fn.calls = calls;
+  return fn;
+}
+const tokenReply = () => new Response(JSON.stringify({ access_token: 'ya29.test', expires_in: 3600 }), { status: 200 });
+
+test('Google: el enlace de guardado lleva el JWT firmado con la tarjeta de sellos', () => withEnv(googleEnv, async () => {
+  const url = await google.googleSaveUrl('loyalty', member);
+  assert.match(url, /^https:\/\/pay\.google\.com\/gp\/v\/save\//);
+  const { payload } = await jwtVerify(url.split('/save/')[1], await importSPKI(rsa.publicKey, 'RS256'), { audience: 'google' });
+  assert.equal(payload.iss, googleEnv.GOOGLE_WALLET_SA_EMAIL);
+  assert.equal(payload.typ, 'savetowallet');
+  assert.deepEqual(payload.origins, ['https://www.aurafragancias.store']);
+  const obj = payload.payload.loyaltyObjects[0];
+  assert.equal(obj.id, `3388000000000000000.aura-sellos-${member.id}`);
+  assert.equal(obj.classId, '3388000000000000000.aura-sellos');
+  assert.equal(obj.loyaltyPoints.balance.int, 4);
+  assert.equal(payload.payload.loyaltyClasses[0].id, '3388000000000000000.aura-sellos');
+}));
+
+test('Google: la Gift Card lleva el saldo en micros de guaraníes y el código en el QR', () => withEnv(googleEnv, async () => {
+  const obj = google.giftObject(card, google.googleConfigOrThrow());
+  assert.equal(obj.id, `3388000000000000000.aura-regalo-${card.id}`);
+  assert.deepEqual(obj.balance, { micros: '150000000000', currencyCode: 'PYG' });
+  assert.equal(obj.barcode.value, card.code);
+  assert.equal(obj.state, 'ACTIVE');
+  assert.equal(google.giftObject({ ...card, status: 'anulada' }, google.googleConfigOrThrow()).state, 'INACTIVE');
+}));
+
+test('Google: dos actualizaciones seguidas piden un solo token; 404 es «missing»', () => withEnv(googleEnv, async () => {
+  google.resetGoogleToken();
+  const f = fakeFetch((url) => url.includes('oauth2') ? tokenReply() : url.endsWith(card.id) ? new Response('{}', { status: 404 }) : new Response('{}', { status: 200 }));
+  assert.equal(await google.googleUpdate('loyalty', member, f), 'ok');
+  assert.equal(await google.googleUpdate('gift', card, f), 'missing');
+  assert.equal(f.calls.filter((c) => c.url.includes('oauth2')).length, 1);
+  const patch = f.calls.find((c) => c.url.includes('/loyaltyObject/'));
+  assert.equal(patch.init.method, 'PATCH');
+  assert.equal(patch.init.headers.authorization, 'Bearer ya29.test');
+}));
+
+test('Google: un 500 lanza sin mostrar la clave; la novedad usa TEXT_AND_NOTIFY', () => withEnv(googleEnv, async () => {
+  google.resetGoogleToken();
+  const fail = fakeFetch((url) => url.includes('oauth2') ? tokenReply() : new Response('boom', { status: 500 }));
+  await assert.rejects(google.googleUpdate('loyalty', member, fail), (e) => /Google Wallet respondió 500/.test(e.message) && !e.message.includes('PRIVATE KEY'));
+  const ok = fakeFetch((url) => url.includes('oauth2') ? tokenReply() : new Response('{}', { status: 200 }));
+  assert.equal(await google.googleMessage(member.id, { title: 'Navidad', body: 'Decants 2x1' }, ok), 'ok');
+  const msg = ok.calls.find((c) => c.url.endsWith('/addMessage'));
+  assert.equal(JSON.parse(msg.init.body).message.messageType, 'TEXT_AND_NOTIFY');
+  assert.equal(await google.googleExpire(member.id, ok), 'ok');
+  assert.equal(JSON.parse(ok.calls.at(-1).init.body).state, 'EXPIRED');
+}));

@@ -9,7 +9,7 @@ import { INITIAL_COSTS, SALE_SIZES, enforceSaleCosts, orderToSale, saleTotals, v
 import { recipeCost, validateExpense, validateRecipe, type CostRecipe, type Expense } from '../erp';
 import type { ImportRow } from '../erpImport';
 import { giftCardFromRow, orderFromRow, saleFromRow, snakeifyObject, type Row } from '../supabaseMap';
-import { createMember, loyaltyAdjust, loyaltyDelete, loyaltyRedeem, loyaltyStamp, stampForOrder, touchPass, walletPromo } from './loyaltyOps';
+import { createMember, loyaltyAdjust, loyaltyDelete, loyaltyRedeem, loyaltyStamp, stampForOrder, touchPass, walletLinks, walletMember, walletMembers, walletPromo, walletSummary } from './loyaltyOps';
 
 const JSON_COLUMNS = new Set(['items', 'costs', 'recipe', 'invoice', 'pagopar_payment']);
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -261,6 +261,10 @@ export const ADMIN_OPERATIONS = {
   'wallet-promo': walletPromo,
   // No cambia nada: la ruta vuelve a procesar la cola de avisos después de la transacción.
   'wallet-retry': async () => undefined,
+  'wallet-members': walletMembers,
+  'wallet-member': walletMember,
+  'wallet-links': walletLinks,
+  'wallet-summary': walletSummary,
 } as const;
 
 export { createMember };

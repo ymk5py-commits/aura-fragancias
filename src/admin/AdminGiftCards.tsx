@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Download, Gift, Search, MessageCircle } from 'lucide-react';
+import { Copy, Download, Gift, Search, MessageCircle, Wallet } from 'lucide-react';
 import { giftCardState, type GiftCard } from '../lib/giftCards';
 import { redeemGiftCard, subscribeGiftCards, subscribeGiftCardUses } from '../lib/giftCardsService';
 import { downloadGiftCard, giftCardWhatsAppUrl } from '../lib/giftCardVoucher';
+import { walletLink } from '../lib/walletService';
 
 const money = (amount: number) => `Gs. ${amount.toLocaleString('es-PY')}`;
 const date = (timestamp: number) => new Intl.DateTimeFormat('es-PY', { timeZone: 'America/Asuncion', dateStyle: 'short', timeStyle: 'short' }).format(timestamp);
@@ -23,8 +24,16 @@ export default function AdminGiftCards() {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [uses, setUses] = useState<{ id: string; amount: number; reference: string; createdAt?: { seconds: number } }[]>([]);
   const operation = useRef({ signature: '', id: '' });
+  const [walletUrl, setWalletUrl] = useState('');
   const card = cards.find(item => item.id === selected);
-  const whatsappUrl = card ? giftCardWhatsAppUrl(card) : null;
+  const whatsappUrl = card ? giftCardWhatsAppUrl(card, walletUrl || undefined) : null;
+  useEffect(() => {
+    setWalletUrl(''); if (!selected) return;
+    let active = true;
+    // Si la billetera está apagada no hay enlace: el resto de la Gift Card funciona igual.
+    walletLink('gift', selected).then(url => { if (active) setWalletUrl(url); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [selected]);
 
   useEffect(() => {
     let active = true; let unsubscribe = () => {};
@@ -64,6 +73,7 @@ export default function AdminGiftCards() {
             catch { setError('No se pudo descargar el PDF. Volvé a intentar.'); }
             finally { setPdfBusy(false); }
           }}><Download size={14}/> {pdfBusy ? 'Preparando PDF…' : 'Descargar Gift Card PDF'}</button>
+          {walletUrl && <button type="button" className="inline-flex min-h-11 items-center gap-2 border border-zinc-200 px-3 text-xs" onClick={() => navigator.clipboard.writeText(walletUrl).then(() => setNotice('Enlace para la billetera copiado. El mensaje de WhatsApp ya lo incluye.')).catch(() => setError('No se pudo copiar el enlace.'))}><Wallet size={14}/> Copiar enlace para la billetera</button>}
           {whatsappUrl && <a href={whatsappUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 border border-zinc-200 px-3 text-xs"><MessageCircle size={14}/> Abrir WhatsApp del comprador</a>}
         </div>
         <p className="text-xs leading-relaxed text-zinc-500">Descargá el PDF, abrí el WhatsApp del comprador ({card.phone}) y adjuntá el archivo como documento antes de enviar. El comprador puede reenviarlo a la persona que recibe el regalo. Abrir WhatsApp prepara el mensaje; el PDF se adjunta manualmente.</p>

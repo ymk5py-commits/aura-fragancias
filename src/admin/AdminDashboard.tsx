@@ -14,6 +14,7 @@ import SettingsForm from './SettingsForm';
 import AdminSales from './AdminSales';
 import AdminOrders from './AdminOrders';
 import AdminGiftCards from './AdminGiftCards';
+import AdminWallet from './AdminWallet';
 import AdminLabels from './AdminLabels';
 import AdminBrand from './AdminBrand';
 import AdminReviews from './AdminReviews';
@@ -22,10 +23,10 @@ import ChangePassword from './ChangePassword';
 import { subscribeIncidents, INCIDENT_LABELS } from '../lib/incidentsService';
 import type { Incident } from '../types';
 
-type AdminTab = 'products' | 'orders' | 'settings' | 'sales' | 'reviews' | 'alertas' | 'labels' | 'brand' | 'giftCards';
+type AdminTab = 'products' | 'orders' | 'settings' | 'sales' | 'reviews' | 'alertas' | 'labels' | 'brand' | 'giftCards' | 'wallet';
 const tabHashes: Record<AdminTab, string> = {
   products: '', orders: 'pedidos', sales: 'ventas', labels: 'etiquetas', brand: 'marca', reviews: 'resenas', alertas: 'alertas', settings: 'configuracion',
-  giftCards: 'gift-cards',
+  giftCards: 'gift-cards', wallet: 'billetera',
 };
 
 const AdminDashboard: React.FC = () => {
@@ -167,6 +168,7 @@ const AdminDashboard: React.FC = () => {
             { key: 'orders', label: 'Pedidos' },
             { key: 'sales', label: 'Caja / ERP' },
             { key: 'giftCards', label: 'Gift Cards' },
+            { key: 'wallet', label: 'Billetera' },
             { key: 'labels', label: 'Etiquetas' },
             { key: 'brand', label: 'Marca' },
             { key: 'reviews', label: 'Reseñas' },
@@ -215,6 +217,7 @@ const AdminDashboard: React.FC = () => {
         )}
         {tab === 'orders' && <AdminOrders />}
         {tab === 'giftCards' && <AdminGiftCards />}
+        {tab === 'wallet' && <AdminWallet />}
         {tab === 'alertas' && <AdminAlertas incidents={incidents} loading={incidentsLoading} />}
         {tab === 'settings' && <SettingsForm />}
         {/* Se prepara al acercarse a la pestaña y conserva sus datos y período al volver. */}

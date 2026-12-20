@@ -122,12 +122,13 @@ export async function downloadGiftCard(card: GiftCard) {
 }
 
 /** Abre un borrador. El administrador adjunta el PDF y confirma el envío. */
-export function giftCardWhatsAppUrl(card: GiftCard): string | null {
+export function giftCardWhatsAppUrl(card: GiftCard, walletUrl?: string): string | null {
   const phone = normalizePhone(card.phone);
   if (!phone) return null;
   const text = `¡Hola ${card.customer}! Tu Gift Card Äura de ${money(card.amount)} ya está activada.\n\n` +
     `Para: ${card.recipient || 'quien vos elijas'}\nCódigo: ${card.code}\n` +
     `Válida hasta ${date(card.expiresAt)} (hora Paraguay).\n\n` +
-    'Te compartimos la tarjeta en PDF para que puedas regalarla. Para canjearla, escribinos con el código y las fragancias elegidas.';
+    'Te compartimos la tarjeta en PDF para que puedas regalarla. Para canjearla, escribinos con el código y las fragancias elegidas.' +
+    (walletUrl ? `\n\nGuardala en tu celular: ${walletUrl}` : '');
   return `https://wa.me/595${phone.slice(1)}?text=${encodeURIComponent(text)}`;
 }

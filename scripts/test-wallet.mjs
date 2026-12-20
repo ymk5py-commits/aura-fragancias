@@ -354,3 +354,13 @@ test('descarga: Apple devuelve el .pkpass y Google redirige al enlace de guardad
 test('descarga: sin Apple configurado el pase de Apple da 404', () => withEnv({ ...googleEnv, APPLE_PASS_CERT: undefined }, async () => {
   assert.equal((await passRoute.passDownload('tarjeta', member.id, cfg.passToken('loyalty', member.id), false, memoryStore())).status, 404);
 }));
+
+// ---------------------------------------------------------------- Task 9: enlace en el WhatsApp de la Gift Card
+const voucher = loadTs('src/lib/giftCardVoucher.ts');
+test('WhatsApp de la Gift Card: suma el enlace de la billetera solo si existe', () => {
+  const withLink = decodeURIComponent(voucher.giftCardWhatsAppUrl(card, 'https://www.aurafragancias.store/billetera/regalo/x/y'));
+  assert.match(withLink, /Guardala en tu celular: https:\/\/www\.aurafragancias\.store\/billetera\/regalo\/x\/y/);
+  const without = decodeURIComponent(voucher.giftCardWhatsAppUrl(card));
+  assert.doesNotMatch(without, /Guardala en tu celular/);
+  assert.match(without, /Código: AURA-B/);
+});

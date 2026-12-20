@@ -537,3 +537,33 @@ test('billetera: una promo cuenta a cuántos llegó (Apple enviados + Google ok)
   const appleTokens = Number((await one("select count(distinct push_token)::int as n from public.wallet_registrations where serial ~ '^[a-f0-9]{32}$'")).n);
   assert.equal((await one('select recipients from public.wallet_promos where id = $1', [promoId])).recipients, appleTokens + 1);
 });
+
+// ---------------------------------------------------------------- billetera: lecturas del panel
+test('billetera: el buscador del panel filtra por celular o nombre y devuelve como mucho 50', async () => {
+  for (let i = 0; i < 55; i++) await runL('createMember', { name: `Cliente Lote`, phone: `097200${String(i).padStart(4, '0')}` });
+  const all = await runL('walletMembers', { query: '0972' });
+  assert.equal(all.length, 50);
+  assert.ok(all.every((m) => m.phone.startsWith('0972')));
+  const byName = await runL('walletMembers', { query: 'socia' });
+  assert.deepEqual(byName.map((m) => m.phone), ['0991555111']);
+  assert.deepEqual(await runL('walletMembers', { query: '0981 999' }), []);
+  const detail = await runL('walletMember', { id: byName[0].id });
+  assert.equal(detail.member.id, byName[0].id);
+  assert.ok(detail.events.length > 0 && detail.events.length <= 50);
+  await assert.rejects(runL('walletMember', { id: 'f'.repeat(32) }), /No encontramos/);
+});
+
+test('billetera: resumen del panel y enlace firmado', async () => {
+  process.env.WALLET_SECRET = 'secreto-de-prueba-solo-para-tests-0123456789';
+  const s = await runL('walletSummary', {});
+  assert.ok(s.members >= 56);
+  assert.equal(typeof s.outboxPending, 'number');
+  assert.equal(s.lastPromo.title, 'Promo');
+  assert.ok(s.nextPromoAt > Date.now());
+  const id = (await one("select id from public.loyalty_members where phone = '0991555111'")).id;
+  const { url } = await runL('walletLinks', { kind: 'loyalty', serial: id });
+  assert.match(url, new RegExp(`/billetera/tarjeta/${id}/[a-f0-9]{64}$`));
+  await assert.rejects(runL('walletLinks', { kind: 'gift', serial: 'noExiste_0_0' }), /No encontramos/);
+  delete process.env.WALLET_SECRET;
+  await assert.rejects(runL('walletLinks', { kind: 'loyalty', serial: id }), /apagada/);
+});

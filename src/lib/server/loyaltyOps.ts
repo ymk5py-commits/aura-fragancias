@@ -5,6 +5,7 @@ import type { PoolClient } from 'pg';
 import type { Order } from '../../types';
 import { PROMO_INTERVAL_MS, addStamp, orderEarnsStamp, redeemReward, removeStamp, validatePromo, type LoyaltyState } from '../loyalty';
 import { normalizePhone, validateName } from '../validation';
+import { walletEnabled, walletLink, type PassKind } from './walletConfig';
 
 export type LoyaltyMember = {
   id: string;
@@ -202,4 +203,63 @@ export async function walletPromo(client: PoolClient, input: { title: string; bo
   await client.query("update public.wallet_passes set updated_at = clock_timestamp() where kind = 'loyalty'");
   await enqueue(client, 'promo', promoId);
   return { promoId };
+}
+
+// ---------------------------------------------------------------- lecturas del panel
+// Las tablas de la billetera no tienen políticas RLS: el panel las lee por estas operaciones.
+
+export type LoyaltyEventView = { id: string; kind: string; reference: string; delta: number; stampsAfter: number; rewardsAfter: number; createdAt: string };
+
+export async function walletMembers(client: PoolClient, input: { query?: string }): Promise<LoyaltyMember[]> {
+  const query = String(input?.query ?? '').trim().slice(0, 60);
+  const digits = query.replace(/\D/g, '').replace(/^595/, '0');
+  const rows = digits.length >= 3 && digits.length === query.replace(/[\s+()-]/g, '').length
+    ? (await client.query('select * from public.loyalty_members where phone like $1 order by updated_at desc limit 50', [`%${digits}%`])).rows
+    : (await client.query("select * from public.loyalty_members where $1 = '' or name ilike $2 order by updated_at desc limit 50", [query, `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`])).rows;
+  return rows.map(memberFromRow);
+}
+
+export async function walletMember(client: PoolClient, input: { id: string }) {
+  const id = String(input?.id ?? '');
+  const row = MEMBER_ID.test(id) ? (await client.query('select * from public.loyalty_members where id = $1', [id])).rows[0] : undefined;
+  if (!row) throw new Error('No encontramos ese miembro.');
+  const events = (await client.query('select * from public.loyalty_events where member_id = $1 order by created_at desc, id desc limit 50', [id])).rows;
+  return {
+    member: memberFromRow(row),
+    events: events.map((e): LoyaltyEventView => ({
+      id: String(e.id), kind: String(e.kind), reference: String(e.reference), delta: Number(e.delta),
+      stampsAfter: Number(e.stamps_after), rewardsAfter: Number(e.rewards_after), createdAt: iso(e.created_at),
+    })),
+  };
+}
+
+export async function walletLinks(client: PoolClient, input: { kind: PassKind; serial: string }) {
+  if (!walletEnabled().any) throw new Error('La billetera está apagada: falta configurar WALLET_SECRET (ver docs/BILLETERA.md).');
+  const kind = input?.kind === 'gift' ? 'gift' : input?.kind === 'loyalty' ? 'loyalty' : null;
+  const serial = String(input?.serial ?? '');
+  if (!kind || !SAFE_ID.test(serial)) throw new Error('No encontramos ese pase.');
+  const table = kind === 'gift' ? 'gift_cards' : 'loyalty_members';
+  if (!(await client.query(`select 1 from public.${table} where id = $1`, [serial])).rowCount) throw new Error('No encontramos ese pase.');
+  return { url: walletLink(kind, serial) };
+}
+
+export async function walletSummary(client: PoolClient) {
+  const one = async (sql: string) => (await client.query(sql)).rows[0];
+  const counts = await one(`select
+      (select count(*)::int from public.loyalty_members) as members,
+      (select coalesce(sum(rewards_available), 0)::int from public.loyalty_members) as rewards_pending,
+      (select count(distinct device_id)::int from public.wallet_registrations) as apple_devices,
+      (select count(*)::int from public.wallet_outbox where done_at is null) as outbox_pending`);
+  const errors = (await client.query("select kind, last_error, attempts from public.wallet_outbox where done_at is null and last_error is not null order by id desc limit 5")).rows;
+  const promo = await one('select title, body, created_at, recipients from public.wallet_promos order by created_at desc limit 1');
+  return {
+    enabled: walletEnabled(),
+    members: Number(counts.members),
+    rewardsPending: Number(counts.rewards_pending),
+    appleDevices: Number(counts.apple_devices),
+    outboxPending: Number(counts.outbox_pending),
+    outboxErrors: errors.map((e) => ({ kind: String(e.kind), error: String(e.last_error), attempts: Number(e.attempts) })),
+    lastPromo: promo ? { title: String(promo.title), body: String(promo.body), createdAt: iso(promo.created_at), recipients: Number(promo.recipients) } : null,
+    nextPromoAt: promo ? new Date(promo.created_at).getTime() + PROMO_INTERVAL_MS : 0,
+  };
 }

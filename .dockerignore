@@ -1,0 +1,14 @@
+.git
+.next
+node_modules
+.env*
+.claude
+.vercel
+dist
+docs
+output
+seo-audit
+functions
+worker
+supabase
+*.md

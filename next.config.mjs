@@ -71,4 +71,7 @@ nextConfig.headers = async () => [
   },
 ];
 
+// Código corregido el 30 dic 2026: estaba escrito con dos letras O. Los enlaces viejos siguen llegando a la ficha.
+nextConfig.redirects = async () => [{ source: '/producto/UUOO1', destination: '/producto/UU001', permanent: true }];
+
 export default nextConfig;

@@ -227,18 +227,20 @@ export async function saveCashOpening(client: PoolClient, input: { opening: Cash
 
 /**
  * Conteos, entradas y salidas de stock. La hora la pone la base: define qué ventas son posteriores al conteo.
- * Repetir el mismo envío no duplica (mismo id).
+ * Un conteo se fecha en el momento en que se anotó cada código, no cuando se guardó la lista entera.
+ * Repetir el mismo envío no duplica (mismo id); repetirlo con otros datos avisa.
  */
 export async function saveStockMoves(client: PoolClient, input: { moves: StockMove[] }) {
   const { moves } = input;
   if (!Array.isArray(moves) || !moves.length || moves.length > MAX_STOCK_MOVES) throw new Error(`Cargá entre 1 y ${MAX_STOCK_MOVES} códigos por vez.`);
-  const codes = new Set<string>();
+  const codes = new Set<string>(); const ids = new Set<string>();
   for (const move of moves) {
     const error = validateStockMove(move);
     if (error) throw new Error(error);
     const code = stockCode(move.code);
     if (codes.has(code)) throw new Error(`El código ${code} está repetido.`);
-    codes.add(code);
+    if (ids.has(move.id)) throw new Error('Hay un movimiento repetido en el envío.');
+    codes.add(code); ids.add(move.id);
   }
   const known = await client.query(
     'select upper(trim(code)) as code from public.products where upper(trim(code)) = any($1) union select code from public.stock_moves where code = any($1)',
@@ -249,7 +251,15 @@ export async function saveStockMoves(client: PoolClient, input: { moves: StockMo
   if (unknown.length) throw new Error(`No encontramos ${unknown.slice(0, 5).join(', ')} en el catálogo.`);
   let created = 0;
   for (const move of moves) {
-    created += await insertRow(client, 'stock_moves', { id: move.id, code: stockCode(move.code), kind: move.kind, ml: move.ml, notes: move.notes.trim() }, 'on conflict (id) do nothing');
+    const values = [move.id, stockCode(move.code), move.kind, move.ml, move.notes.trim()];
+    const inserted = await client.query(
+      `insert into public.stock_moves (id, code, kind, ml, notes, created_at)
+       values ($1, $2, $3, $4, $5, now() - $6::int * interval '1 millisecond') on conflict (id) do nothing`,
+      [...values, move.kind === 'conteo' ? move.ageMs ?? 0 : 0],
+    );
+    if (inserted.rowCount) { created += 1; continue; }
+    const same = await client.query('select 1 from public.stock_moves where id = $1 and code = $2 and kind = $3 and ml = $4 and notes = $5', values);
+    if (!same.rowCount) throw new Error('Ese movimiento ya se guardó con otros datos. Cerrá el formulario y revisá el stock.');
   }
   return { created };
 }

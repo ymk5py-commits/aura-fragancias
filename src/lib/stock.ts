@@ -17,8 +17,11 @@ export interface StockMove {
   ml: number;
   notes: string;
   createdAt?: string;
+  /** Solo al enviar un conteo: hace cuántos milisegundos se anotó. Lo vendido desde ese momento se descuenta. */
+  ageMs?: number;
 }
 export const MAX_STOCK_ML = 1_000_000;
+export const MAX_COUNT_AGE_MS = 24 * 60 * 60 * 1000;
 export const MAX_STOCK_MOVES = 500;
 
 export interface StockRow {
@@ -32,9 +35,16 @@ export interface StockRow {
   countedAt: string | null;
   value: number | null;
 }
-export type StockSale = Pick<Sale, 'date' | 'status' | 'items' | 'sourceOrderId'> & { createdAt?: unknown };
+export type StockSale = Pick<Sale, 'date' | 'status' | 'items'> & { createdAt?: unknown };
 
 export const stockCode = (code: string) => code.trim().toUpperCase();
+
+/** Mililitros escritos a mano: «1000» o «1.000». Null si se puede leer de más de una manera («1,000», «1.5»). */
+export function parseMl(text: string): number | null {
+  const clean = text.trim();
+  if (/^\d+$/.test(clean)) return Number(clean);
+  return /^[1-9]\d{0,2}(\.\d{3})+$/.test(clean) ? Number(clean.replace(/\./g, '')) : null;
+}
 
 /** Costo del líquido por ml según la receta de Costos. No incluye frasco, caja ni bolsa. */
 export function liquidCostPerMl(recipe: Pick<CostRecipe, 'essencePercent' | 'fixativePercent' | 'essenceRate' | 'fixativeRate' | 'alcoholRate'>) {
@@ -60,22 +70,18 @@ function stockBases(moves: StockMove[]) {
   return bases;
 }
 
-/** Ventas que hay que leer: las posteriores a la base vigente más vieja. Null si no hay stock cargado. */
-export function stockSince(moves: StockMove[]): { at: string; date: string } | null {
-  const bases = [...stockBases(moves).values()];
-  if (!bases.length) return null;
-  const at = Math.min(...bases.map((base) => base.at));
-  return { at: new Date(at).toISOString(), date: paraguayDate(at) };
+/** Fecha desde la que hay que leer ventas: el día de la base vigente más vieja. Null si no hay stock cargado. */
+export function stockSince(moves: StockMove[]): string | null {
+  const days = [...stockBases(moves).values()].map((base) => base.day).sort();
+  return days[0] ?? null;
 }
 
 /**
  * ¿La venta salió después de la base? Manda la fecha de la venta; en el mismo día, la hora en que se cargó.
- * Un pedido web lleva la fecha en que se hizo el pedido, pero sale cuando se confirma: ahí manda la confirmación.
+ * Un pedido web lleva la fecha en que se confirmó, así que sigue la misma regla.
  */
 function soldAfter(sale: StockSale, base: Base) {
-  const loadedAfter = time(sale.createdAt) > base.at;
-  if (sale.sourceOrderId) return loadedAfter;
-  return sale.date > base.day || (sale.date === base.day && loadedAfter);
+  return sale.date > base.day || (sale.date === base.day && time(sale.createdAt) > base.at);
 }
 
 export function stockRows({ products, moves, sales, costPerMl }: {
@@ -126,6 +132,7 @@ export function validateStockMove(move: StockMove): string | null {
   if (!STOCK_KINDS.includes(move.kind)) return 'Elegí si es conteo, entrada o salida.';
   if (!Number.isSafeInteger(move.ml) || move.ml < 0 || move.ml > MAX_STOCK_ML) return 'Los mililitros deben ser un número entero, sin decimales ni valores negativos.';
   if (move.kind !== 'conteo' && move.ml === 0) return 'Cargá cuántos mililitros entraron o salieron.';
+  if (move.ageMs !== undefined && (!Number.isSafeInteger(move.ageMs) || move.ageMs < 0 || move.ageMs > MAX_COUNT_AGE_MS)) return 'El conteo se anotó hace más de un día. Volvé a contarlo.';
   if (typeof move.notes !== 'string' || move.notes.length > 300) return 'La nota es demasiado larga.';
   return null;
 }

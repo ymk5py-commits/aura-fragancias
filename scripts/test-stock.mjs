@@ -60,10 +60,11 @@ test('cargar tarde una venta anterior al conteo no la descuenta dos veces', () =
   assert.equal(level([move()], [sold({ date: '2026-12-08', createdAt: '2026-12-15T12:00:00Z' })]).ml, 1000);
 });
 
-test('un pedido web cuenta cuando se confirma, aunque la fecha del pedido sea anterior al conteo', () => {
-  const web = { date: '2026-12-08', sourceOrderId: 'abc' };
-  assert.equal(level([move()], [sold({ ...web, createdAt: '2026-12-11T12:00:00Z' })]).ml, 970);
-  assert.equal(level([move()], [sold({ ...web, createdAt: '2026-12-09T12:00:00Z' })]).ml, 1000);
+test('un pedido web sigue la misma regla: manda la fecha de la venta, que es el día en que se confirmó', () => {
+  const web = { sourceOrderId: 'abc' };
+  assert.equal(level([move()], [sold({ ...web, date: '2026-12-11', createdAt: '2026-12-11T12:00:00Z' })]).ml, 970);
+  // «Registrar en caja» un pedido viejo después de contar: ese frasco ya no estaba en el conteo.
+  assert.equal(level([move()], [sold({ ...web, date: '2026-11-10', createdAt: '2026-12-15T12:00:00Z' })]).ml, 1000);
 });
 
 test('el día del conteo es el de Paraguay, no el de Londres', () => {
@@ -108,22 +109,27 @@ test('los ml negativos no achican el total', () => {
   assert.equal(total.ml, 100); assert.equal(total.value, 10000); assert.equal(total.negative, 1);
 });
 
-test('la lectura de ventas arranca en la base vigente más vieja', () => {
+test('la lectura de ventas arranca el día de la base vigente más vieja', () => {
   assert.equal(stock.stockSince([]), null);
-  const since = stock.stockSince([
+  assert.equal(stock.stockSince([
     move({ createdAt: '2026-10-01T15:00:00Z' }), move({ createdAt: '2026-12-10T15:00:00Z' }),
     move({ code: 'DD040', kind: 'entrada', createdAt: '2026-12-05T02:00:00Z' }), move({ code: 'DD040', kind: 'entrada', createdAt: '2026-12-09T02:00:00Z' }),
-  ]);
-  assert.equal(since.at, '2026-12-05T02:00:00.000Z'); assert.equal(since.date, '2026-12-04');
+  ]), '2026-12-04');
+});
+
+test('los mililitros se leen como se escriben en Paraguay: 1.000 es mil, y lo dudoso no se adivina', () => {
+  for (const [text, ml] of [['1000', 1000], ['1.000', 1000], [' 12.500 ', 12500], ['1.000.000', 1000000], ['0', 0], ['25', 25]]) assert.equal(stock.parseMl(text), ml, text);
+  for (const text of ['', ' ', '1,5', '1.5', '1,000', '1.00', '1.0000', '0.500', '-5', '1e3', '1.000,5', 'mil', '10 ml']) assert.equal(stock.parseMl(text), null, JSON.stringify(text));
 });
 
 test('valida los movimientos antes de guardar', () => {
   const ok = { id: 'STOCK-1', code: 'CC001', kind: 'conteo', ml: 0, notes: '' };
   assert.equal(stock.validateStockMove(ok), null, 'contar cero es válido');
   assert.equal(stock.validateStockMove({ ...ok, kind: 'entrada', ml: 500 }), null);
+  assert.equal(stock.validateStockMove({ ...ok, ageMs: 86400000 }), null);
   for (const bad of [
     { kind: 'entrada', ml: 0 }, { kind: 'salida', ml: 0 }, { ml: -1 }, { ml: 1.5 }, { ml: NaN }, { ml: '100' }, { ml: 1e9 },
-    { kind: 'otro' }, { code: '' }, { code: 'x'.repeat(61) }, { id: '' }, { id: 'a/b' }, { notes: 'x'.repeat(301) }, { notes: null },
+    { ageMs: -1 }, { ageMs: 1.5 }, { ageMs: '5' }, { ageMs: 86400001 }, { kind: 'otro' }, { code: '' }, { code: 'x'.repeat(61) }, { id: '' }, { id: 'a/b' }, { notes: 'x'.repeat(301) }, { notes: null },
   ]) assert.ok(stock.validateStockMove({ ...ok, ...bad }), JSON.stringify(bad));
   assert.ok(stock.validateStockMove(null));
 });

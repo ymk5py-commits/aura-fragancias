@@ -311,6 +311,21 @@ test('stock: repetir el envío no duplica, normaliza el código y la hora la pon
   const row = await one("select code, notes, created_at > now() - interval '1 minute' as reciente from public.stock_moves where id = 'STOCK-e1'");
   assert.deepEqual({ ...row }, { code: 'A01', notes: 'preparé', reciente: true });
 });
+test('stock: reintentar con otros datos avisa en vez de perder el cambio en silencio', async () => {
+  const entrada = { id: 'STOCK-r1', code: 'A01', kind: 'entrada', ml: 500, notes: '' };
+  await run('saveStockMoves', { moves: [entrada] });
+  for (const cambio of [{ ml: 600 }, { kind: 'salida' }, { code: 'H01' }, { notes: 'otra' }]) {
+    await assert.rejects(run('saveStockMoves', { moves: [{ ...entrada, ...cambio }] }), /ya se guardó con otros datos/);
+  }
+  assert.equal((await one("select ml from public.stock_moves where id = 'STOCK-r1'")).ml, 500);
+  await assert.rejects(run('saveStockMoves', { moves: [{ ...conteo, id: 'z1' }, { ...conteo, id: 'z1', code: 'H01' }] }), /repetido/);
+});
+test('stock: el conteo vale desde que se anotó cada código, así una venta cargada mientras se contaba descuenta', async () => {
+  await run('saveStockMoves', { moves: [{ ...conteo, id: 'STOCK-edad', ageMs: 35 * 60000 }, { ...conteo, id: 'STOCK-edad-entrada', code: 'H01', kind: 'entrada', ageMs: 35 * 60000 }] });
+  const minutes = async (id) => Number((await one(`select round(extract(epoch from now() - created_at) / 60) as m from public.stock_moves where id = '${id}'`)).m);
+  assert.equal(await minutes('STOCK-edad'), 35);
+  assert.equal(await minutes('STOCK-edad-entrada'), 0, 'solo el conteo se fecha hacia atrás');
+});
 test('stock: rechaza códigos desconocidos, repetidos y cantidades inválidas sin guardar nada', async () => {
   const before = await count('stock_moves');
   await assert.rejects(run('saveStockMoves', { moves: [{ ...conteo, id: 'q1' }, { ...conteo, id: 'q2', code: 'NOEXISTE' }] }), /No encontramos NOEXISTE/);

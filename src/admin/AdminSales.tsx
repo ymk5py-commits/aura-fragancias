@@ -34,6 +34,8 @@ export interface ErpPanelProps {
   /** Ventas pagadas otro día con fecha de pago dentro del mes elegido: ese cobro suma en este mes. */
   payments?: Sale[];
   /** Stock por código: se lee al abrir la sección. */
+  /** La receta de Costos ya se leyó: alcanza para valorizar el stock, sin esperar las ventas del mes. */
+  configurationReady?: boolean;
   onSubscribeStock?: SubscribeStock;
   onSaveStock?: (moves: StockMove[]) => Promise<void>;
 }
@@ -127,7 +129,7 @@ export function ErpPanel(props: ErpPanelProps) {
     <nav className="inline-flex max-w-full overflow-x-auto gap-1 rounded-xl bg-zinc-100 p-1" aria-label="Secciones de caja">{([{ id: 'summary', label: 'Resumen', icon: BarChart3 }, { id: 'sales', label: 'Ventas', icon: Wallet }, { id: 'expenses', label: 'Gastos', icon: Receipt }, ...(props.onSubscribeStock ? [{ id: 'stock' as const, label: 'Stock', icon: PackageOpen }] : []), ...(props.cajaOnly ? [] : [{ id: 'costs' as const, label: 'Costos', icon: FlaskConical }]), ...(props.onImport && !props.cajaOnly ? [{ id: 'import' as const, label: 'Historial', icon: Download }] : [])] as const).map((item) => <button key={item.id} onClick={() => { setView(item.id); setQuery(''); }} aria-current={view === item.id ? 'page' : undefined} className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 sm:px-4 py-2.5 text-xs font-semibold ${view === item.id ? 'bg-white text-aura-ink shadow-sm' : 'text-zinc-500 hover:text-zinc-800'}`}><item.icon size={15} className="hidden sm:block" />{item.label}</button>)}</nav>
     {message && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 flex justify-between gap-3">{message}<button onClick={() => setMessage('')} aria-label="Cerrar aviso">×</button></div>}
     {error && <div role="alert" className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-800 flex gap-2"><AlertCircle size={18} className="shrink-0" />No se pudo cargar la caja. {error}</div>}
-    {loading && !error && <div className="flex items-center gap-2 text-sm text-zinc-500 py-12 justify-center"><Loader2 size={18} className="animate-spin" />Cargando caja…</div>}
+    {loading && !error && !(view === 'stock' && props.configurationReady) && <div className="flex items-center gap-2 text-sm text-zinc-500 py-12 justify-center"><Loader2 size={18} className="animate-spin" />Cargando caja…</div>}
     {!loading && !error && view === 'summary' && <>
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">{[
         { label: 'Ventas de productos', value: summary.revenue, hint: `${summary.count} ventas · ${summary.units} unidades` },
@@ -178,7 +180,8 @@ export function ErpPanel(props: ErpPanelProps) {
       </div>
       {rows > 25 && <div className="flex justify-between items-center text-xs text-zinc-500"><span>Página {page} de {pages} · Exportar incluye todos los resultados</span><div className="flex gap-2"><button className={secondaryClass} disabled={page === 1} onClick={() => setPage(page - 1)}>Anterior</button><button className={secondaryClass} disabled={page >= pages} onClick={() => setPage(page + 1)}>Siguiente</button></div></div>}
     </>}
-    {!loading && !error && view === 'stock' && props.onSubscribeStock && props.onSaveStock && <StockPanel products={products} costPerMl={liquidCostPerMl(recipe)} readOnly={props.cajaOnly} subscribe={props.onSubscribeStock} onSave={props.onSaveStock} />}
+    {/* El stock no depende del mes: no se desarma mientras carga otro período ni si falla otra parte de la caja. */}
+    {props.configurationReady && view === 'stock' && props.onSubscribeStock && props.onSaveStock && <StockPanel products={products} costPerMl={liquidCostPerMl(recipe)} readOnly={props.cajaOnly} subscribe={props.onSubscribeStock} onSave={props.onSaveStock} />}
     {!loading && !error && view === 'costs' && !props.cajaOnly && <CostForm initial={recipe} onSave={props.onSaveRecipe} />}
     {!loading && !error && view === 'import' && props.onImport && !props.cajaOnly && <AdminImport products={products.map(p => ({ id: p.code, name: p.name }))} sizes={sizes} month={month} onImport={props.onImport} onLoadSnapshot={loadImportSnapshot} />}
     {saleForm && <SaleForm initial={saleForm} products={products} costs={costs} prices={prices} pendingSizes={pendingSizes} onClose={() => setSaleForm(null)} onSave={(sale) => saveWithNotice('sale', sale)} />}
@@ -247,5 +250,5 @@ export default function AdminSales({ cajaOnly = false }: { cajaOnly?: boolean })
     void attach(subscribeSalePayments(from, to, (data) => { if (!cancelled) { setPayments(data); ready('payments'); } }, fail));
     return () => { cancelled = true; subscriptions.forEach((unsubscribe) => unsubscribe()); };
   }, [month]);
-  return <ErpPanel sales={sales} expenses={expenses} costs={costs} recipe={recipe} products={products} prices={{ ...recipe.prices, '10 ML': settings.price10, '30 ML': settings.price30, '50 ML': settings.price50 }} month={month} setMonth={setMonth} loading={loaded.month !== month || !loaded.sales || !loaded.expenses || !loaded.payments || !loaded.configuration || !openingLoaded} error={periodError || configurationError} onSaveSale={saveSale} onSaveExpense={saveExpense} onSaveRecipe={saveCostRecipe} onImport={cajaOnly ? undefined : importLedger} cajaOnly={cajaOnly} cashOpening={cashOpening} previousFlow={previous} onSaveOpening={cajaOnly ? undefined : saveCashOpening} pendingSales={pendingSales} payments={payments} onSubscribeStock={subscribeStock} onSaveStock={saveStockMoves} />;
+  return <ErpPanel sales={sales} expenses={expenses} costs={costs} recipe={recipe} products={products} prices={{ ...recipe.prices, '10 ML': settings.price10, '30 ML': settings.price30, '50 ML': settings.price50 }} month={month} setMonth={setMonth} loading={loaded.month !== month || !loaded.sales || !loaded.expenses || !loaded.payments || !loaded.configuration || !openingLoaded} error={periodError || configurationError} configurationReady={loaded.configuration} onSaveSale={saveSale} onSaveExpense={saveExpense} onSaveRecipe={saveCostRecipe} onImport={cajaOnly ? undefined : importLedger} cajaOnly={cajaOnly} cashOpening={cashOpening} previousFlow={previous} onSaveOpening={cajaOnly ? undefined : saveCashOpening} pendingSales={pendingSales} payments={payments} onSubscribeStock={subscribeStock} onSaveStock={saveStockMoves} />;
 }

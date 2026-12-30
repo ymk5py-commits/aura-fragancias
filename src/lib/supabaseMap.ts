@@ -4,6 +4,7 @@ import type { Order, Perfume } from '../types';
 import type { GiftCard } from './giftCards';
 import type { Sale } from './sales';
 import type { Expense } from './erp';
+import type { StockMove } from './stock';
 
 export type Row = Record<string, unknown>;
 
@@ -65,6 +66,10 @@ export function saleFromRow(row: Row): Sale {
 
 export function expenseFromRow(row: Row): Expense {
   return { ...(camelizeRow(row) as unknown as Expense), id: String(row.id) };
+}
+
+export function stockMoveFromRow(row: Row): StockMove {
+  return { ...(camelizeRow(row) as unknown as StockMove), id: String(row.id) };
 }
 
 /** Columnas de pedidos que la app puede escribir (todo lo demás lo decide el servidor o la base). */

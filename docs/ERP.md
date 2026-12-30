@@ -8,6 +8,7 @@ Acceso: `/admin#ventas`, pestaña **Caja / ERP**. Etiquetas mantiene su pestaña
 - Registrar un gasto: Operativo (publicidad, celular/internet, impuestos), Mercadería (insumos/envases), Inversión (equipamiento) o Retiro (socios). Elegir fecha, monto, categoría, detalle y estado.
 - Costos: receta y packaging por 10, 30 y 50 ml, según la pestaña COSTOS de AURA CAJA. Guardar afecta las próximas ventas. Las ventas existentes conservan el costo de cada unidad.
 - Resumen: elegir el mes. Ganancia = venta de productos menos costos vendidos, más diferencia de delivery, menos comisiones y gastos operativos. Compras, inversiones y retiros se presentan aparte. Flujo = cobros menos delivery real, comisiones y gastos pagados; no incluye saldo inicial.
+- Stock: mililitros de perfume preparado por código y su valor al costo del líquido de Costos (sin frasco, caja ni bolsa). **Cargar conteo** fija lo que hay; **Entrada / salida** suma o resta. Cada venta posterior al conteo descuenta su presentación por la cantidad; editarla o anularla corrige el stock. El tester no descuenta porque no tiene mililitros definidos. Las cuentas de Caja ven los mililitros, sin valor ni carga.
 - Exportar: CSV de todos los movimientos que coinciden con el filtro del mes, aunque la tabla muestre una sola página. En ventas con varias fragancias los importes compartidos figuran una sola vez.
 
 ## Pedidos web
@@ -26,7 +27,7 @@ Se conserva una venta por fila, sin agrupar clientes ni deducir tickets. Cantida
 
 **Importar registros revisados** incorpora solamente filas válidas y deja las incompletas pendientes. Una ID por planilla/pestaña/fila/bloque impide duplicados: repetir la importación conserva los registros existentes, incluso editados o anulados. Se procesa en transacciones de 20 movimientos; un error permite reanudar sin duplicar los bloques ya guardados. No modifica la planilla original ni envía conversiones a Meta.
 
-El resultado puede diferir del RESUMEN de Sheets cuando sus fórmulas difieren de los importes efectivos. Antes de la migración definitiva queda pendiente confirmar el alcance y los gastos dudosos. Este módulo no calcula stock físico ni registra cuotas en meses distintos como movimientos separados.
+El resultado puede diferir del RESUMEN de Sheets cuando sus fórmulas difieren de los importes efectivos. Antes de la migración definitiva queda pendiente confirmar el alcance y los gastos dudosos. Este módulo no registra cuotas en meses distintos como movimientos separados.
 
 ## Persistencia y verificación
 

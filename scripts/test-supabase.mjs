@@ -79,6 +79,7 @@ before(async () => {
   await db.query(readFileSync('supabase/migrations/004_cerrar_sesiones.sql', 'utf8'));
   await db.query(readFileSync('supabase/migrations/005_cuentas_caja.sql', 'utf8'));
   await db.query(readFileSync('supabase/migrations/006_ventas_pendientes.sql', 'utf8'));
+  await db.query(readFileSync('supabase/migrations/007_stock.sql', 'utf8'));
   await db.query("insert into public.products (id, code, name, visible) values ('A01','A01','Visible',true), ('H01','H01','Oculto',false)");
   await db.query("insert into public.settings (id, data) values ('site', '{\"price30\":70000}')");
 });
@@ -284,6 +285,55 @@ test('caja: la receta no puede quitar las presentaciones de la tienda ni traer n
 });
 
 // ================================================================= cuentas del panel
+// ================================================================= stock
+const conteo = { id: 'STOCK-1', code: 'A01', kind: 'conteo', ml: 1000, notes: '' };
+test('stock: administradoras y Caja leen, nadie escribe directo y sin login no se ve', async () => {
+  await run('saveStockMoves', { moves: [{ ...conteo, id: 'STOCK-rls' }] });
+  for (const rol of [admin, caja]) {
+    assert.equal((await rol((c) => c.query("select ml from public.stock_moves where id = 'STOCK-rls'"))).rows[0].ml, 1000);
+    await assert.rejects(rol((c) => insert(c, 'stock_moves', { ...conteo, id: 'X' })), /permission denied/);
+    await assert.rejects(rol((c) => c.query('update public.stock_moves set ml = 1')), /permission denied/);
+    await assert.rejects(rol((c) => c.query('delete from public.stock_moves')), /permission denied/);
+  }
+  assert.equal((await user((c) => c.query('select * from public.stock_moves'))).rows.length, 0);
+  await assert.rejects(anon((c) => c.query('select * from public.stock_moves')), /permission denied/);
+});
+test('stock: el servidor agrega movimientos pero no puede cambiarlos ni borrarlos', async () => {
+  const server = (sql) => as('aura_server', {}, (c) => c.query(sql));
+  assert.equal((await server("insert into public.stock_moves (id, code, kind, ml) values ('S', 'A01', 'entrada', 5)")).rowCount, 1);
+  await assert.rejects(server('update public.stock_moves set ml = 1'), /permission denied/);
+  await assert.rejects(server('delete from public.stock_moves'), /permission denied/);
+});
+test('stock: repetir el envío no duplica, normaliza el código y la hora la pone la base', async () => {
+  const entrada = { id: 'STOCK-e1', code: ' a01 ', kind: 'entrada', ml: 500, notes: ' preparé ', createdAt: '2020-01-01T00:00:00Z' };
+  assert.equal((await run('saveStockMoves', { moves: [entrada] })).created, 1);
+  assert.equal((await run('saveStockMoves', { moves: [entrada] })).created, 0);
+  const row = await one("select code, notes, created_at > now() - interval '1 minute' as reciente from public.stock_moves where id = 'STOCK-e1'");
+  assert.deepEqual({ ...row }, { code: 'A01', notes: 'preparé', reciente: true });
+});
+test('stock: rechaza códigos desconocidos, repetidos y cantidades inválidas sin guardar nada', async () => {
+  const before = await count('stock_moves');
+  await assert.rejects(run('saveStockMoves', { moves: [{ ...conteo, id: 'q1' }, { ...conteo, id: 'q2', code: 'NOEXISTE' }] }), /No encontramos NOEXISTE/);
+  await assert.rejects(run('saveStockMoves', { moves: [{ ...conteo, id: 'q1' }, { ...conteo, id: 'q2', code: 'a01' }] }), /repetido/);
+  await assert.rejects(run('saveStockMoves', { moves: [{ ...conteo, id: 'q1', ml: -5 }] }), /mililitros/);
+  await assert.rejects(run('saveStockMoves', { moves: [] }), /entre 1 y/);
+  await assert.rejects(run('saveStockMoves', { moves: 'x' }), /entre 1 y/);
+  assert.equal(await count('stock_moves'), before);
+});
+test('stock: con las filas reales, vender descuenta y anular devuelve', async () => {
+  const stock = loadTs('src/lib/stock.ts'); const { stockMoveFromRow } = loadTs('src/lib/supabaseMap.ts'); const { paraguayDate } = loadTs('src/lib/sales.ts');
+  await run('saveStockMoves', { moves: [{ ...conteo, id: 'STOCK-h', code: 'H01', ml: 200 }] });
+  await run('saveSale', { sale: { ...venta, id: 'stock-venta', date: paraguayDate(), items: [{ ...venta.items[0], code: 'H01', quantity: 2 }], collected: 140000 } });
+  const level = async () => {
+    const moves = (await db.query('select to_jsonb(m) as j from public.stock_moves m')).rows.map((r) => stockMoveFromRow(r.j));
+    const sales = (await db.query('select to_jsonb(s) as j from public.sales s')).rows.map((r) => saleFromRow(r.j));
+    return stock.stockRows({ products: [{ code: 'H01', name: 'Oculto' }], moves, sales, costPerMl: 100 }).find((r) => r.code === 'H01');
+  };
+  assert.equal((await level()).ml, 140); assert.equal((await level()).value, 14000);
+  await run('saveSale', { sale: { ...(await saleAsClient('stock-venta')), status: 'anulada' } });
+  assert.equal((await level()).ml, 200);
+});
+
 test('sesiones: aura_revoke_sessions cierra solo las sesiones de la cuenta y únicamente la ejecuta el usuario del servidor', async () => {
   const a = '00000000-0000-0000-0000-0000000000a1';
   const b = '00000000-0000-0000-0000-0000000000b1';

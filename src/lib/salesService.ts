@@ -1,10 +1,11 @@
 import { adminCall } from './adminApi';
 import { getSupabase, toError, watch } from './supabase';
-import { expenseFromRow, saleFromRow, type Row } from './supabaseMap';
+import { expenseFromRow, saleFromRow, stockMoveFromRow, type Row } from './supabaseMap';
 import type { Order } from '../types';
 import { INITIAL_COSTS, validateSale, type Sale, type SaleSize } from './sales';
 import { INITIAL_RECIPE, cashFlowOf, validateCashOpening, validateRecipe, withFixedSizes, validateExpense, type CashOpening, type CostRecipe, type Expense } from './erp';
 import type { ImportRow } from './erpImport';
+import { stockSince, validateStockMove, type StockMove, type StockSale } from './stock';
 
 export async function loadImportSnapshot() {
   const [sb, { parseSnapshot }] = await Promise.all([getSupabase(), import('./erpImport')]);
@@ -105,25 +106,27 @@ export async function saveCashOpening(opening: CashOpening | null) {
   await adminCall('cash-opening', { opening });
 }
 
-/** Flujo de caja acumulado entre dos fechas (inclusive). Lee por páginas: Supabase devuelve hasta 1000 filas por consulta. */
+const PAGE = 1000;
+/** Lee todas las filas por páginas: Supabase devuelve hasta 1000 por consulta. */
+async function allRows<T>(query: (start: number) => PromiseLike<{ data: T[] | null; error: { message: string; code?: string } | null }>) {
+  const rows: T[] = [];
+  for (let start = 0; ; start += PAGE) {
+    const { data, error } = await query(start);
+    if (error) throw toError(error);
+    rows.push(...(data || []));
+    if (!data || data.length < PAGE) return rows;
+  }
+}
+
+/** Flujo de caja acumulado entre dos fechas (inclusive). */
 export async function subscribeCashFlow(from: string, to: string, callback: (flow: number) => void, onError: (error: Error) => void) {
-  const PAGE = 1000;
-  const all = async <T,>(query: (start: number) => PromiseLike<{ data: T[] | null; error: { message: string; code?: string } | null }>) => {
-    const rows: T[] = [];
-    for (let start = 0; ; start += PAGE) {
-      const { data, error } = await query(start);
-      if (error) throw toError(error);
-      rows.push(...(data || []));
-      if (!data || data.length < PAGE) return rows;
-    }
-  };
   return watch<number>(
     ['sales', 'expenses'],
     async (sb) => {
       const [sales, expenses, payments] = await Promise.all([
-        all<Row>((start) => sb.from('sales').select('id,status,collected,delivery_actual,other_costs,paid_amount').gte('date', from).lte('date', to).order('id').range(start, start + PAGE - 1)),
-        all<Row>((start) => sb.from('expenses').select('id,status,amount').gte('date', from).lte('date', to).order('id').range(start, start + PAGE - 1)),
-        all<Row>((start) => sb.from('sales').select('id,status,paid_amount').gte('paid_at', from).lte('paid_at', to).order('id').range(start, start + PAGE - 1)),
+        allRows<Row>((start) => sb.from('sales').select('id,status,collected,delivery_actual,other_costs,paid_amount').gte('date', from).lte('date', to).order('id').range(start, start + PAGE - 1)),
+        allRows<Row>((start) => sb.from('expenses').select('id,status,amount').gte('date', from).lte('date', to).order('id').range(start, start + PAGE - 1)),
+        allRows<Row>((start) => sb.from('sales').select('id,status,paid_amount').gte('paid_at', from).lte('paid_at', to).order('id').range(start, start + PAGE - 1)),
       ]);
       const flow = cashFlowOf(
         sales.map((s) => ({ status: String(s.status) as Sale['status'], collected: Number(s.collected) || 0, deliveryActual: Number(s.delivery_actual) || 0, otherCosts: Number(s.other_costs) || 0, paidAmount: Number(s.paid_amount) || 0 })),
@@ -156,6 +159,27 @@ export async function saveSale(sale: Sale) {
   const error = validateSale(sale);
   if (error) throw new Error(error);
   await adminCall('save-sale', { sale });
+}
+
+/** Movimientos de stock y las ventas posteriores a la base vigente: con eso `stockRows` calcula lo que queda. */
+export async function subscribeStock(callback: (stock: { moves: StockMove[]; sales: StockSale[] }) => void, onError: (error: Error) => void) {
+  return watch<{ moves: StockMove[]; sales: StockSale[] }>(
+    ['stock_moves', 'sales'],
+    async (sb) => {
+      const moves = (await allRows<Row>((start) => sb.from('stock_moves').select('*').order('created_at').order('id').range(start, start + PAGE - 1))).map(stockMoveFromRow);
+      const since = stockSince(moves);
+      const sales = since ? await allRows<Row>((start) => sb.from('sales').select('id,date,status,items,source_order_id,created_at')
+        .or(`date.gte.${since.date},created_at.gte.${since.at}`).order('id').range(start, start + PAGE - 1)) : [];
+      return { data: { moves, sales: sales.map(saleFromRow) }, error: null };
+    },
+    callback,
+    onError,
+  );
+}
+
+export async function saveStockMoves(moves: StockMove[]) {
+  for (const move of moves) { const error = validateStockMove(move); if (error) throw new Error(error); }
+  await adminCall('stock-moves', { moves });
 }
 
 /** Confirma y registra en una sola transacción (en el servidor). El ID del pedido evita duplicados. */

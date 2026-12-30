@@ -1,17 +1,19 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Loader2, Pencil, Plus, Search, Wallet, BarChart3, Receipt, FlaskConical, AlertCircle } from 'lucide-react';
+import { Download, Loader2, PackageOpen, Pencil, Plus, Search, Wallet, BarChart3, Receipt, FlaskConical, AlertCircle } from 'lucide-react';
 import { useProducts } from '../context/ProductsContext';
 import { useSettings } from '../context/SettingsContext';
 import type { Perfume } from '../types';
 import { INITIAL_COSTS, markPaid, paraguayDate, saleTotals, salesCsv, type Sale, type SaleSize } from '../lib/sales';
 import { EXPENSE_TYPES, INITIAL_RECIPE, cashBalance, erpSummary, expensesCsv, packagingMissing, recipeSizes, type CashOpening, type CostRecipe, type Expense } from '../lib/erp';
-import { saveSale, saveExpense, saveCostRecipe, saveCashOpening, subscribeCashFlow, subscribeCashOpening, subscribePendingSales, subscribeSalePayments, subscribeSales, subscribeExpenses, subscribeSaleConfiguration, importLedger, loadImportSnapshot } from '../lib/salesService';
+import { saveSale, saveExpense, saveCostRecipe, saveCashOpening, subscribeCashFlow, subscribeCashOpening, subscribePendingSales, subscribeSalePayments, subscribeSales, subscribeExpenses, subscribeSaleConfiguration, importLedger, loadImportSnapshot, saveStockMoves, subscribeStock } from '../lib/salesService';
+import { liquidCostPerMl, type StockMove } from '../lib/stock';
 import { CostForm, ExpenseForm, SaleForm, inputClass, money, primaryClass, secondaryClass } from './ErpForms';
 import AdminConversions from './AdminConversions';
 import AdminImport from './AdminImport';
 import PendingSales from './PendingSales';
+import StockPanel, { type SubscribeStock } from './StockPanel';
 import type { ImportRow } from '../lib/erpImport';
 
 export interface ErpPanelProps {
@@ -31,6 +33,9 @@ export interface ErpPanelProps {
   pendingSales?: Sale[];
   /** Ventas pagadas otro día con fecha de pago dentro del mes elegido: ese cobro suma en este mes. */
   payments?: Sale[];
+  /** Stock por código: se lee al abrir la sección. */
+  onSubscribeStock?: SubscribeStock;
+  onSaveStock?: (moves: StockMove[]) => Promise<void>;
 }
 
 function OpeningForm({ initial, month, onSave, onClose }: { initial: CashOpening | null; month: string; onSave: (opening: CashOpening | null) => Promise<void>; onClose: () => void }) {
@@ -63,7 +68,7 @@ const statusLabel = (status: string) => status === 'pendiente' ? 'pendiente de p
 
 export function ErpPanel(props: ErpPanelProps) {
   const { sales, expenses, costs, recipe, products, prices, month, setMonth, loading, error } = props;
-  const [view, setView] = useState<'summary' | 'sales' | 'expenses' | 'costs' | 'import'>('summary');
+  const [view, setView] = useState<'summary' | 'sales' | 'expenses' | 'stock' | 'costs' | 'import'>('summary');
   const [query, setQuery] = useState(''); const [status, setStatus] = useState('todos'); const [type, setType] = useState('todos');
   const [page, setPage] = useState(1); const [saleForm, setSaleForm] = useState<Sale | null>(null); const [expenseForm, setExpenseForm] = useState<Expense | null>(null);
   const [message, setMessage] = useState(''); const [conversions, setConversions] = useState(false); const [openingForm, setOpeningForm] = useState(false);
@@ -119,7 +124,7 @@ export function ErpPanel(props: ErpPanelProps) {
       <div><span className="text-[10px] uppercase tracking-[0.22em] font-semibold text-aura-gold-deep">Administración del negocio</span><h2 className="text-3xl font-luxury font-semibold mt-1">Caja Äura</h2><p className="text-xs text-zinc-500 mt-1">Ventas, gastos y resultados en un solo lugar.</p></div>
       <div className="flex flex-wrap items-end gap-2"><label><span className="block text-[10px] text-zinc-500 mb-1">Período</span><input aria-label="Período de caja" type="month" value={month} min="2020-01" max="2100-12" onChange={(e) => { if (e.target.value) setMonth(e.target.value); }} className={`${inputClass} min-w-[13rem] sm:min-w-0 sm:max-w-44`} /></label><button onClick={newExpense} disabled={loading || !!error} className={secondaryClass}><Plus size={15} /> Gasto</button><button onClick={newSale} disabled={loading || !!error} className={primaryClass}><Plus size={15} /> Nueva venta</button></div>
     </div>
-    <nav className="inline-flex max-w-full overflow-x-auto gap-1 rounded-xl bg-zinc-100 p-1" aria-label="Secciones de caja">{([{ id: 'summary', label: 'Resumen', icon: BarChart3 }, { id: 'sales', label: 'Ventas', icon: Wallet }, { id: 'expenses', label: 'Gastos', icon: Receipt }, ...(props.cajaOnly ? [] : [{ id: 'costs' as const, label: 'Costos', icon: FlaskConical }]), ...(props.onImport && !props.cajaOnly ? [{ id: 'import' as const, label: 'Historial', icon: Download }] : [])] as const).map((item) => <button key={item.id} onClick={() => { setView(item.id); setQuery(''); }} aria-current={view === item.id ? 'page' : undefined} className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2.5 text-xs font-semibold ${view === item.id ? 'bg-white text-aura-ink shadow-sm' : 'text-zinc-500 hover:text-zinc-800'}`}><item.icon size={15} />{item.label}</button>)}</nav>
+    <nav className="inline-flex max-w-full overflow-x-auto gap-1 rounded-xl bg-zinc-100 p-1" aria-label="Secciones de caja">{([{ id: 'summary', label: 'Resumen', icon: BarChart3 }, { id: 'sales', label: 'Ventas', icon: Wallet }, { id: 'expenses', label: 'Gastos', icon: Receipt }, ...(props.onSubscribeStock ? [{ id: 'stock' as const, label: 'Stock', icon: PackageOpen }] : []), ...(props.cajaOnly ? [] : [{ id: 'costs' as const, label: 'Costos', icon: FlaskConical }]), ...(props.onImport && !props.cajaOnly ? [{ id: 'import' as const, label: 'Historial', icon: Download }] : [])] as const).map((item) => <button key={item.id} onClick={() => { setView(item.id); setQuery(''); }} aria-current={view === item.id ? 'page' : undefined} className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 sm:px-4 py-2.5 text-xs font-semibold ${view === item.id ? 'bg-white text-aura-ink shadow-sm' : 'text-zinc-500 hover:text-zinc-800'}`}><item.icon size={15} className="hidden sm:block" />{item.label}</button>)}</nav>
     {message && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 flex justify-between gap-3">{message}<button onClick={() => setMessage('')} aria-label="Cerrar aviso">×</button></div>}
     {error && <div role="alert" className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-800 flex gap-2"><AlertCircle size={18} className="shrink-0" />No se pudo cargar la caja. {error}</div>}
     {loading && !error && <div className="flex items-center gap-2 text-sm text-zinc-500 py-12 justify-center"><Loader2 size={18} className="animate-spin" />Cargando caja…</div>}
@@ -173,6 +178,7 @@ export function ErpPanel(props: ErpPanelProps) {
       </div>
       {rows > 25 && <div className="flex justify-between items-center text-xs text-zinc-500"><span>Página {page} de {pages} · Exportar incluye todos los resultados</span><div className="flex gap-2"><button className={secondaryClass} disabled={page === 1} onClick={() => setPage(page - 1)}>Anterior</button><button className={secondaryClass} disabled={page >= pages} onClick={() => setPage(page + 1)}>Siguiente</button></div></div>}
     </>}
+    {!loading && !error && view === 'stock' && props.onSubscribeStock && props.onSaveStock && <StockPanel products={products} costPerMl={liquidCostPerMl(recipe)} readOnly={props.cajaOnly} subscribe={props.onSubscribeStock} onSave={props.onSaveStock} />}
     {!loading && !error && view === 'costs' && !props.cajaOnly && <CostForm initial={recipe} onSave={props.onSaveRecipe} />}
     {!loading && !error && view === 'import' && props.onImport && !props.cajaOnly && <AdminImport products={products.map(p => ({ id: p.code, name: p.name }))} sizes={sizes} month={month} onImport={props.onImport} onLoadSnapshot={loadImportSnapshot} />}
     {saleForm && <SaleForm initial={saleForm} products={products} costs={costs} prices={prices} pendingSizes={pendingSizes} onClose={() => setSaleForm(null)} onSave={(sale) => saveWithNotice('sale', sale)} />}
@@ -241,5 +247,5 @@ export default function AdminSales({ cajaOnly = false }: { cajaOnly?: boolean })
     void attach(subscribeSalePayments(from, to, (data) => { if (!cancelled) { setPayments(data); ready('payments'); } }, fail));
     return () => { cancelled = true; subscriptions.forEach((unsubscribe) => unsubscribe()); };
   }, [month]);
-  return <ErpPanel sales={sales} expenses={expenses} costs={costs} recipe={recipe} products={products} prices={{ ...recipe.prices, '10 ML': settings.price10, '30 ML': settings.price30, '50 ML': settings.price50 }} month={month} setMonth={setMonth} loading={loaded.month !== month || !loaded.sales || !loaded.expenses || !loaded.payments || !loaded.configuration || !openingLoaded} error={periodError || configurationError} onSaveSale={saveSale} onSaveExpense={saveExpense} onSaveRecipe={saveCostRecipe} onImport={cajaOnly ? undefined : importLedger} cajaOnly={cajaOnly} cashOpening={cashOpening} previousFlow={previous} onSaveOpening={cajaOnly ? undefined : saveCashOpening} pendingSales={pendingSales} payments={payments} />;
+  return <ErpPanel sales={sales} expenses={expenses} costs={costs} recipe={recipe} products={products} prices={{ ...recipe.prices, '10 ML': settings.price10, '30 ML': settings.price30, '50 ML': settings.price50 }} month={month} setMonth={setMonth} loading={loaded.month !== month || !loaded.sales || !loaded.expenses || !loaded.payments || !loaded.configuration || !openingLoaded} error={periodError || configurationError} onSaveSale={saveSale} onSaveExpense={saveExpense} onSaveRecipe={saveCostRecipe} onImport={cajaOnly ? undefined : importLedger} cajaOnly={cajaOnly} cashOpening={cashOpening} previousFlow={previous} onSaveOpening={cajaOnly ? undefined : saveCashOpening} pendingSales={pendingSales} payments={payments} onSubscribeStock={subscribeStock} onSaveStock={saveStockMoves} />;
 }

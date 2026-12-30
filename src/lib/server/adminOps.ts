@@ -8,6 +8,7 @@ import { giftCardEntries, isGiftCard, newGiftCard, orderAmounts, validateGiftCar
 import { INITIAL_COSTS, enforceSaleCosts, orderToSale, saleTotals, validateSale, type Sale, type SaleSize } from '../sales';
 import { recipeCost, recipeSizes, validateCashOpening, validateExpense, validateRecipe, type CashOpening, type CostRecipe, type Expense } from '../erp';
 import type { ImportRow } from '../erpImport';
+import { MAX_STOCK_MOVES, stockCode, validateStockMove, type StockMove } from '../stock';
 import { giftCardFromRow, orderFromRow, saleFromRow, snakeifyObject, type Row } from '../supabaseMap';
 
 const JSON_COLUMNS = new Set(['items', 'costs', 'recipe', 'invoice', 'pagopar_payment']);
@@ -224,6 +225,35 @@ export async function saveCashOpening(client: PoolClient, input: { opening: Cash
     'on conflict (id) do update set costs = excluded.costs, updated_at = now()');
 }
 
+/**
+ * Conteos, entradas y salidas de stock. La hora la pone la base: define qué ventas son posteriores al conteo.
+ * Repetir el mismo envío no duplica (mismo id).
+ */
+export async function saveStockMoves(client: PoolClient, input: { moves: StockMove[] }) {
+  const { moves } = input;
+  if (!Array.isArray(moves) || !moves.length || moves.length > MAX_STOCK_MOVES) throw new Error(`Cargá entre 1 y ${MAX_STOCK_MOVES} códigos por vez.`);
+  const codes = new Set<string>();
+  for (const move of moves) {
+    const error = validateStockMove(move);
+    if (error) throw new Error(error);
+    const code = stockCode(move.code);
+    if (codes.has(code)) throw new Error(`El código ${code} está repetido.`);
+    codes.add(code);
+  }
+  const known = await client.query(
+    'select upper(trim(code)) as code from public.products where upper(trim(code)) = any($1) union select code from public.stock_moves where code = any($1)',
+    [[...codes]],
+  );
+  const found = new Set(known.rows.map((row) => String(row.code)));
+  const unknown = [...codes].filter((code) => !found.has(code));
+  if (unknown.length) throw new Error(`No encontramos ${unknown.slice(0, 5).join(', ')} en el catálogo.`);
+  let created = 0;
+  for (const move of moves) {
+    created += await insertRow(client, 'stock_moves', { id: move.id, code: stockCode(move.code), kind: move.kind, ml: move.ml, notes: move.notes.trim() }, 'on conflict (id) do nothing');
+  }
+  return { created };
+}
+
 /** Importación reanudable: crea solamente IDs de origen nuevos y nunca pisa una venta editada. */
 export async function importLedger(client: PoolClient, input: { rows: ImportRow[] }) {
   const { rows } = input;
@@ -255,6 +285,7 @@ export const ADMIN_OPERATIONS = {
   'cost-recipe': saveCostRecipe,
   'cash-opening': saveCashOpening,
   'import-ledger': importLedger,
+  'stock-moves': saveStockMoves,
 } as const;
 
 export type AdminOperation = keyof typeof ADMIN_OPERATIONS;

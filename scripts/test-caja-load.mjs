@@ -24,10 +24,10 @@ function harness() {
     return () => { listener.closed = true; };
   };
   const imports = {
-    './adminApi': {}, './supabaseMap': {},
+    './adminApi': {}, './supabaseMap': {}, './stock': {},
     './supabase': { watch },
     './sales': { INITIAL_COSTS: defaults },
-    './erp': { INITIAL_RECIPE: defaultRecipe },
+    './erp': { INITIAL_RECIPE: defaultRecipe, withFixedSizes: (recipe) => recipe },
   };
   const source = readFileSync(new URL('../src/lib/salesService.ts', import.meta.url), 'utf8');
   const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;

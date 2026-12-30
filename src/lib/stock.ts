@@ -39,11 +39,17 @@ export type StockSale = Pick<Sale, 'date' | 'status' | 'items'> & { createdAt?: 
 
 export const stockCode = (code: string) => code.trim().toUpperCase();
 
-/** Mililitros escritos a mano: «1000» o «1.000». Null si se puede leer de más de una manera («1,000», «1.5»). */
+/** Mililitros con hasta dos decimales, sin los restos de sumar en coma flotante ni cero negativo. */
+const roundMl = (ml: number) => Math.round(ml * 100) / 100 || 0;
+
+/**
+ * Mililitros escritos a mano: «1000», «1.000», «310.7» (como la balanza) o «310,7».
+ * Tras un punto, tres cifras son miles y una o dos son decimales. Null si no se puede leer de una sola manera («1,000»).
+ */
 export function parseMl(text: string): number | null {
   const clean = text.trim();
-  if (/^\d+$/.test(clean)) return Number(clean);
-  return /^[1-9]\d{0,2}(\.\d{3})+$/.test(clean) ? Number(clean.replace(/\./g, '')) : null;
+  const match = /^(\d+)(?:[.,](\d{0,2}))?$/.exec(clean) ?? /^([1-9]\d{0,2}(?:\.\d{3})+)(?:,(\d{0,2}))?$/.exec(clean);
+  return match ? Number(`${match[1].replace(/\./g, '')}.${match[2] ?? ''}`) : null;
 }
 
 /** Costo del líquido por ml según la receta de Costos. No incluye frasco, caja ni bolsa. */
@@ -109,7 +115,7 @@ export function stockRows({ products, moves, sales, costPerMl }: {
   return [...new Set([...names.keys(), ...bases.keys()])].sort((a, b) => a.localeCompare(b, 'es', { numeric: true })).map((code) => {
     const base = bases.get(code);
     const soldMl = sold.get(code) ?? 0;
-    const ml = base ? base.ml + (moved.get(code) ?? 0) - soldMl : null;
+    const ml = base ? roundMl(base.ml + (moved.get(code) ?? 0) - soldMl) : null;
     return { code, name: names.get(code) ?? '', ml, soldMl, countedAt: base?.countedAt ?? null, value: ml === null ? null : Math.round(Math.max(0, ml) * costPerMl) };
   });
 }
@@ -117,7 +123,7 @@ export function stockRows({ products, moves, sales, costPerMl }: {
 /** Un código en negativo es un conteo por corregir: no achica el total. */
 export function stockTotals(rows: StockRow[]) {
   return {
-    ml: rows.reduce((sum, row) => sum + Math.max(0, row.ml ?? 0), 0),
+    ml: roundMl(rows.reduce((sum, row) => sum + Math.max(0, row.ml ?? 0), 0)),
     value: rows.reduce((sum, row) => sum + (row.value ?? 0), 0),
     withStock: rows.filter((row) => (row.ml ?? 0) > 0).length,
     missing: rows.filter((row) => row.ml === null).length,
@@ -130,7 +136,8 @@ export function validateStockMove(move: StockMove): string | null {
   if (typeof move.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(move.id)) return 'El movimiento necesita un identificador válido.';
   if (typeof move.code !== 'string' || !move.code.trim() || move.code.length > 60) return 'Elegí un código.';
   if (!STOCK_KINDS.includes(move.kind)) return 'Elegí si es conteo, entrada o salida.';
-  if (!Number.isSafeInteger(move.ml) || move.ml < 0 || move.ml > MAX_STOCK_ML) return 'Los mililitros deben ser un número entero, sin decimales ni valores negativos.';
+  if (roundMl(move.ml) !== move.ml || move.ml < 0) return 'Los mililitros no pueden ser negativos y llevan hasta dos decimales.';
+  if (move.ml > MAX_STOCK_ML) return `El máximo por código es ${MAX_STOCK_ML.toLocaleString('es-PY')} mililitros.`;
   if (move.kind !== 'conteo' && move.ml === 0) return 'Cargá cuántos mililitros entraron o salieron.';
   if (move.ageMs !== undefined && (!Number.isSafeInteger(move.ageMs) || move.ageMs < 0 || move.ageMs > MAX_COUNT_AGE_MS)) return 'El conteo se anotó hace más de un día. Volvé a contarlo.';
   if (typeof move.notes !== 'string' || move.notes.length > 300) return 'La nota es demasiado larga.';

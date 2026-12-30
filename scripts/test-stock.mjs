@@ -117,9 +117,25 @@ test('la lectura de ventas arranca el día de la base vigente más vieja', () =>
   ]), '2026-12-04');
 });
 
-test('los mililitros se leen como se escriben en Paraguay: 1.000 es mil, y lo dudoso no se adivina', () => {
-  for (const [text, ml] of [['1000', 1000], ['1.000', 1000], [' 12.500 ', 12500], ['1.000.000', 1000000], ['0', 0], ['25', 25]]) assert.equal(stock.parseMl(text), ml, text);
-  for (const text of ['', ' ', '1,5', '1.5', '1,000', '1.00', '1.0000', '0.500', '-5', '1e3', '1.000,5', 'mil', '10 ml']) assert.equal(stock.parseMl(text), null, JSON.stringify(text));
+test('los mililitros se leen como los muestra la balanza o como se escriben en Paraguay, y lo dudoso no se adivina', () => {
+  for (const [text, ml] of [
+    ['1000', 1000], ['1.000', 1000], [' 12.500 ', 12500], ['1.000.000', 1000000], ['0', 0], ['25', 25],
+    ['230.0', 230], ['310.7', 310.7], ['310,7', 310.7], ['42.45', 42.45], ['0.5', 0.5], ['1.5', 1.5], ['1,5', 1.5], ['1250.5', 1250.5], ['1.250,5', 1250.5], ['1.250,75', 1250.75], ['1.250,', 1250], ['1.00', 1],
+    ['310.', 310], ['310,', 310],
+  ]) assert.equal(stock.parseMl(text), ml, text);
+  for (const text of ['', ' ', '.', ',', '1,000', '1.0000', '0.500', '310,777', '1,250.5', '1.250.5', '1.250.50', '3.10.7', '3,10,7', '1.25.000', '-5', '-5.5', '1e3', 'mil', '10 ml', '310.7 ml', '310 7']) assert.equal(stock.parseMl(text), null, JSON.stringify(text));
+});
+
+test('con decimales el stock y los totales salen exactos, sin restos de la suma', () => {
+  const day = (n) => ({ createdAt: `2026-12-1${n}T15:00:00Z` });
+  assert.equal(level([move({ ml: 310.7 })], [sold()]).ml, 280.7);
+  assert.equal(level([move({ ml: 310.7 })], [sold()]).value, Math.round(280.7 * 186.6));
+  assert.equal(level([move({ ml: 0.1 }), move({ kind: 'entrada', ml: 0.2, ...day(1) })]).ml, 0.3);
+  // 0,3 − 0,1 − 0,2 deja un resto negativo en coma flotante: es cero, no un código por volver a contar.
+  const empty = level([move({ ml: 0.3 }), move({ kind: 'salida', ml: 0.1, ...day(1) }), move({ kind: 'salida', ml: 0.2, ...day(2) })]);
+  assert.ok(Object.is(empty.ml, 0), String(empty.ml));
+  const total = stock.stockTotals(stock.stockRows({ products, moves: [move({ ml: 0.1 }), move({ code: 'DD040', ml: 0.2 })], sales: [], costPerMl: 186.6 }));
+  assert.equal(total.ml, 0.3);
 });
 
 test('valida los movimientos antes de guardar', () => {
@@ -127,9 +143,11 @@ test('valida los movimientos antes de guardar', () => {
   assert.equal(stock.validateStockMove(ok), null, 'contar cero es válido');
   assert.equal(stock.validateStockMove({ ...ok, kind: 'entrada', ml: 500 }), null);
   assert.equal(stock.validateStockMove({ ...ok, ageMs: 86400000 }), null);
+  for (const ml of [230, 310.7, 42.45, 0.01, 999999.99, 1000000]) assert.equal(stock.validateStockMove({ ...ok, ml }), null, String(ml));
   for (const bad of [
-    { kind: 'entrada', ml: 0 }, { kind: 'salida', ml: 0 }, { ml: -1 }, { ml: 1.5 }, { ml: NaN }, { ml: '100' }, { ml: 1e9 },
+    { kind: 'entrada', ml: 0 }, { kind: 'salida', ml: 0 }, { ml: -1 }, { ml: -0.5 }, { ml: 310.777 }, { ml: 0.001 }, { ml: 1000000.01 }, { ml: NaN }, { ml: Infinity }, { ml: '100' }, { ml: '310.7' }, { ml: null }, { ml: 1e9 },
     { ageMs: -1 }, { ageMs: 1.5 }, { ageMs: '5' }, { ageMs: 86400001 }, { kind: 'otro' }, { code: '' }, { code: 'x'.repeat(61) }, { id: '' }, { id: 'a/b' }, { notes: 'x'.repeat(301) }, { notes: null },
   ]) assert.ok(stock.validateStockMove({ ...ok, ...bad }), JSON.stringify(bad));
+  assert.match(stock.validateStockMove({ ...ok, ml: 1500000 }), /máximo/);
   assert.ok(stock.validateStockMove(null));
 });

@@ -80,6 +80,7 @@ before(async () => {
   await db.query(readFileSync('supabase/migrations/005_cuentas_caja.sql', 'utf8'));
   await db.query(readFileSync('supabase/migrations/006_ventas_pendientes.sql', 'utf8'));
   await db.query(readFileSync('supabase/migrations/007_stock.sql', 'utf8'));
+  await db.query(readFileSync('supabase/migrations/008_stock_decimales.sql', 'utf8'));
   await db.query("insert into public.products (id, code, name, visible) values ('A01','A01','Visible',true), ('H01','H01','Oculto',false)");
   await db.query("insert into public.settings (id, data) values ('site', '{\"price30\":70000}')");
 });
@@ -290,7 +291,7 @@ const conteo = { id: 'STOCK-1', code: 'A01', kind: 'conteo', ml: 1000, notes: ''
 test('stock: administradoras y Caja leen, nadie escribe directo y sin login no se ve', async () => {
   await run('saveStockMoves', { moves: [{ ...conteo, id: 'STOCK-rls' }] });
   for (const rol of [admin, caja]) {
-    assert.equal((await rol((c) => c.query("select ml from public.stock_moves where id = 'STOCK-rls'"))).rows[0].ml, 1000);
+    assert.equal(Number((await rol((c) => c.query("select ml from public.stock_moves where id = 'STOCK-rls'"))).rows[0].ml), 1000);
     await assert.rejects(rol((c) => insert(c, 'stock_moves', { ...conteo, id: 'X' })), /permission denied/);
     await assert.rejects(rol((c) => c.query('update public.stock_moves set ml = 1')), /permission denied/);
     await assert.rejects(rol((c) => c.query('delete from public.stock_moves')), /permission denied/);
@@ -317,7 +318,7 @@ test('stock: reintentar con otros datos avisa en vez de perder el cambio en sile
   for (const cambio of [{ ml: 600 }, { kind: 'salida' }, { code: 'H01' }, { notes: 'otra' }]) {
     await assert.rejects(run('saveStockMoves', { moves: [{ ...entrada, ...cambio }] }), /ya se guardó con otros datos/);
   }
-  assert.equal((await one("select ml from public.stock_moves where id = 'STOCK-r1'")).ml, 500);
+  assert.equal(Number((await one("select ml from public.stock_moves where id = 'STOCK-r1'")).ml), 500);
   await assert.rejects(run('saveStockMoves', { moves: [{ ...conteo, id: 'z1' }, { ...conteo, id: 'z1', code: 'H01' }] }), /repetido/);
 });
 test('stock: el conteo vale desde que se anotó cada código, así una venta cargada mientras se contaba descuenta', async () => {
@@ -334,6 +335,16 @@ test('stock: rechaza códigos desconocidos, repetidos y cantidades inválidas si
   await assert.rejects(run('saveStockMoves', { moves: [] }), /entre 1 y/);
   await assert.rejects(run('saveStockMoves', { moves: 'x' }), /entre 1 y/);
   assert.equal(await count('stock_moves'), before);
+});
+test('stock: los mililitros con decimales se guardan y se leen iguales, y reintentar no duplica', async () => {
+  const { stockMoveFromRow } = loadTs('src/lib/supabaseMap.ts');
+  const decimal = { ...conteo, id: 'STOCK-dec', ml: 310.7 };
+  assert.equal((await run('saveStockMoves', { moves: [decimal, { ...conteo, id: 'STOCK-dec2', code: 'H01', ml: 42.45 }] })).created, 2);
+  assert.equal((await run('saveStockMoves', { moves: [decimal] })).created, 0);
+  const read = async (id) => stockMoveFromRow((await db.query('select to_jsonb(m) as j from public.stock_moves m where id = $1', [id])).rows[0].j).ml;
+  assert.equal(await read('STOCK-dec'), 310.7); assert.equal(await read('STOCK-dec2'), 42.45);
+  await assert.rejects(run('saveStockMoves', { moves: [{ ...decimal, ml: 310.8 }] }), /ya se guardó con otros datos/);
+  await assert.rejects(run('saveStockMoves', { moves: [{ ...decimal, id: 'STOCK-dec3', ml: 310.777 }] }), /mililitros/);
 });
 test('stock: con las filas reales, vender descuenta y anular devuelve', async () => {
   const stock = loadTs('src/lib/stock.ts'); const { stockMoveFromRow } = loadTs('src/lib/supabaseMap.ts'); const { paraguayDate } = loadTs('src/lib/sales.ts');

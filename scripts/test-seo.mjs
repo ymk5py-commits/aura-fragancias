@@ -33,6 +33,12 @@ test('cada variante mantiene tamaño, precio, URL e identificador del catálogo;
   assert.equal(seo.sizeKey('99'), '30');
   assert.equal(seo.sizeKey(['10', '50']), '30');
 });
+test('las variantes sin stock se declaran agotadas a los buscadores; el resto sigue disponible', () => {
+  const prices = { price10: 30000, price30: 70000, price50: 120000 };
+  const availability = (soldOut) => seo.productGroup({ ...perfume, imageUrl: '/products/DD192.png', soldOut }, prices, 'x').hasVariant.map((v) => v.offers.availability.split('/').pop()).join();
+  assert.equal(availability(undefined), 'InStock,InStock,InStock');
+  assert.equal(availability(['30 ML', '50 ML']), 'InStock,OutOfStock,OutOfStock');
+});
 test('el buscador encuentra notas, códigos e inspiraciones sin depender de tildes y excluye ocultos', () => {
   const products = [perfume, { ...perfume, code: 'HIDDEN', visible: false }];
   assert.equal(seo.searchCatalog(products, 'jazmin').length, 1);

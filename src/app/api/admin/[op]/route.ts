@@ -5,6 +5,7 @@
    de Supabase: se verifica el token y el rol en el servidor.
    ============================================================ */
 
+import { revalidateTag } from 'next/cache';
 import type { PoolClient } from 'pg';
 import { ADMIN_OPERATIONS, type AdminOperation } from '../../../../lib/server/adminOps';
 import { AdminAuthError, CAJA_OPERATIONS, requireStaff } from '../../../../lib/server/adminAuth';
@@ -15,6 +16,8 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const MAX_BODY = 4 * 1024 * 1024;
+/** Operaciones que cambian lo que queda de algún código: la tienda vuelve a leer el stock. */
+const STOCK_OPERATIONS = ['save-sale', 'confirm-order', 'cancel-order', 'stock-moves', 'import-ledger'];
 
 export async function POST(request: Request, { params }: { params: Promise<{ op: string }> }) {
   const { op } = await params;
@@ -33,6 +36,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ op:
     }
     if (!input || typeof input !== 'object') return Response.json({ error: 'Solicitud inválida.' }, { status: 400 });
     const result = await transaction((client) => run(client, input as never));
+    if (STOCK_OPERATIONS.includes(op)) revalidateTag('stock', { expire: 0 });
     return Response.json({ ok: true, result: result ?? null });
   } catch (error) {
     if (error instanceof AdminAuthError) return Response.json({ error: error.message }, { status: error.status });

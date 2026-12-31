@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Loader2, Plus, Trash2, X } from 'lucide-react';
 import type { Perfume } from '../types';
 import { FIXED_SIZES, MAX_SALE_SIZES, PAYMENT_METHODS, SALE_CHANNELS, SALE_SIZES, TESTER_SIZE, changeSaleSize, isSaleSize, paraguayDate, reopenSale, saleLineId, saleToSave, saleTotals, sortSizes, validateSale, type Sale, type SaleItem, type SaleSize } from '../lib/sales';
 import { EXPENSE_TYPES, INITIAL_RECIPE, emptyPackaging, packagingMissing, recipeCost, recipeSizes, validateExpense, type CostRecipe, type Expense } from '../lib/erp';
+import { saleStock, shortReason, stockCode, stockRows, type SaleStockLine } from '../lib/stock';
+import type { StockData } from './useStock';
 
 export const money = (n: number | null) => n == null ? 'Por completar' : `Gs. ${n.toLocaleString('es-PY')}`;
 export const inputClass = 'w-full min-w-0 rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-aura-gold/30 focus:border-aura-gold';
@@ -45,8 +47,21 @@ function Modal({ title, close, children, busy }: { title: string; close: () => v
   </div>;
 }
 
-export function SaleForm({ initial, products, costs, prices, pendingSizes = [], onSave, onClose }: {
+const formatMl = (ml: number) => `${ml.toLocaleString('es-PY')} ml`;
+
+/** Lo que hay del código y lo que queda con la venta. Avisa acá; el que impide guardar es el servidor. */
+function SaleStockNote({ line }: { line: SaleStockLine }) {
+  if (line.short) return <p role="status" className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">{shortReason(line)}</p>;
+  if (line.available === null || line.after === null) return null;
+  return <p className="text-xs text-zinc-500 tabular-nums">Stock: {formatMl(line.available)}. {line.deducts ? `Quedan ${formatMl(line.after)} con esta venta.` : 'No descuenta: la venta es anterior al conteo, que ya la incluye.'}</p>;
+}
+
+export function SaleForm({ initial, products, costs, prices, stock = null, stockError = false, pendingSizes = [], onSave, onClose }: {
   initial: Sale; products: Perfume[]; costs: Record<SaleSize, number>; prices: Record<SaleSize, number>;
+  /** Stock para avisar mientras se carga; null mientras se lee o si no se pudo leer. */
+  stock?: StockData | null;
+  /** No se pudo leer el stock: lo que se muestra puede estar viejo. */
+  stockError?: boolean;
   /** Presentaciones creadas en Costos a las que todavía les falta cargar el packaging. */
   pendingSizes?: SaleSize[];
   onSave: (sale: Sale) => Promise<void>; onClose: () => void;
@@ -58,6 +73,10 @@ export function SaleForm({ initial, products, costs, prices, pendingSizes = [], 
   const [paidDate, setPaidDate] = useState(() => initial.paidAt || paraguayDate());
   const askPaidDate = sale.status === 'pagada' && (initial.status === 'pendiente' || !!initial.paidAt);
   const totals = saleTotals(sale);
+  const inUse = !!stock?.moves.length;
+  const stockLines = useMemo(() => inUse ? saleStock({ sale, previous: initial.updatedAt ? initial : null, ...stock! }) : [], [sale, initial, stock, inUse]);
+  const left = useMemo(() => new Map(inUse ? stockRows({ products: [], ...stock!, costPerMl: 0 }).map((row) => [row.code, row.ml]) : []), [stock, inUse]);
+  const stockLine = (item: SaleItem) => products.some((p) => stockCode(p.code) === stockCode(item.code)) ? stockLines.find((line) => line.code === stockCode(item.code)) : undefined;
   const patch = (fields: Partial<Sale>) => setSale((s) => ({ ...s, ...fields }));
   const patchItem = (index: number, fields: Partial<SaleItem>) => setSale((s) => ({ ...s, items: s.items.map((item, i) => i === index ? { ...item, ...fields } : item) }));
   const submit = async (event: React.FormEvent) => {
@@ -84,7 +103,8 @@ export function SaleForm({ initial, products, costs, prices, pendingSizes = [], 
       </section>
       <section className="space-y-3">
         <div className="flex items-center justify-between"><h4 className="font-semibold text-sm">Fragancias de la venta</h4><span className="text-xs text-zinc-500">{totals.units} {totals.units === 1 ? 'unidad' : 'unidades'}</span></div>
-        <datalist id="erp-products">{products.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}</datalist>
+        {stockError && <p role="status" className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-900">No se pudo actualizar el stock en este formulario. Igual se controla al guardar.</p>}
+        <datalist id="erp-products">{products.map((p) => <option key={p.code} value={p.code}>{inUse ? `${p.name} · ${(left.get(stockCode(p.code)) ?? 0) > 0 ? formatMl(left.get(stockCode(p.code))!) : 'sin stock'}` : p.name}</option>)}</datalist>
         <p className="rounded-lg bg-aura-ivory p-3 text-xs text-zinc-600">Costo automático por presentación, parametrizado en Costos. En una venta guardada se conserva el costo histórico; cambiar cliente, precio, cantidad o delivery no modifica el costo unitario. Una presentación distinta utiliza el costo actual.</p>
         {sale.items.map((item, index) => <div key={item.lineId} className="bg-white border border-zinc-200 rounded-xl p-4 space-y-3">
           <div className="flex items-center justify-between"><span className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">Fragancia {index + 1}</span><button type="button" aria-label={`Quitar fragancia ${index + 1}`} disabled={sale.items.length === 1} onClick={() => patch({ items: sale.items.filter((_, i) => i !== index) })} className="p-1 text-zinc-400 hover:text-red-600 disabled:opacity-30"><Trash2 size={16} /></button></div>
@@ -99,6 +119,7 @@ export function SaleForm({ initial, products, costs, prices, pendingSizes = [], 
             <Field label="Costo unitario automático (Gs.)" hint={initial.updatedAt && initial.items.some((line, i) => saleLineId(line, i) === item.lineId && line.size === item.size) ? "Costo histórico conservado." : "Parametrizado en Costos."}><input aria-label={`Costo fragancia ${index + 1}`} className={`${inputClass} bg-zinc-100 tabular-nums`} readOnly value={money(item.unitCost)} /></Field>
           </div>
           {pendingSizes.includes(item.size) && <p role="note" className="rounded-lg bg-amber-50 p-2.5 text-[11px] text-amber-800">Falta cargar el packaging de {item.size} en Costos: este costo incluye solo el líquido y el margen se ve mayor al real.</p>}
+          {stockLine(item) && <SaleStockNote line={stockLine(item)!} />}
           <p className="text-xs text-right text-zinc-500">Importe: <strong className="text-zinc-900">{money(item.unitPrice * item.quantity)}</strong></p>
         </div>)}
         <button type="button" disabled={sale.items.length >= 50} className={`${secondaryClass} w-full`} onClick={() => patch({ items: [...sale.items, { lineId: crypto.randomUUID(), code: '', name: '', size: '30 ML', quantity: 1, unitPrice: prices['30 ML'], unitCost: costs['30 ML'] }] })}><Plus size={15} /> Agregar fragancia</button>

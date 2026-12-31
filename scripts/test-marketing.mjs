@@ -143,14 +143,18 @@ test('initial page view is not duplicated by React Strict Mode, and client navig
 });
 
 test('Meta feed matches product codes, uses current artwork and lands on the advertised size', async () => {
-  const route = load('../src/app/feed-meta.xml/route.ts', {
-    '../../lib/serverData': { getVisibleProducts: async () => [product], getSettings: async () => ({ price10: 30000, price30: 70000, price50: 120000 }) },
+  const feed = async (soldOut) => (await load('../src/app/feed-meta.xml/route.ts', {
+    '../../lib/serverData': { getVisibleProducts: async () => [{ ...product, soldOut }], getSettings: async () => ({ price10: 30000, price30: 70000, price50: 120000 }) },
     '../../lib/site': { SITE: 'https://www.aurafragancias.store' },
     '../../lib/productCopy': { buildProductDescription: () => 'Perfume' },
     '../../lib/productArtwork': { productArtworkUrl: p => `/api/perfume-art/${p.code}?v=4&notes=peonia` },
     '../../lib/giftCards': { GIFT_CARD_CODE: 'GIFT-CARD', GIFT_CARD_IMAGE: '/editorial/gift-card-aura.webp', GIFT_CARD_MIN: 100000, GIFT_CARD_DAYS: 60 },
-  }, { Response, URL });
-  const xml = await (await route.GET()).text();
+    '../../lib/availability': load('../src/lib/availability.ts', {}),
+  }, { Response, URL }).GET()).text();
+  const xml = await feed();
+  assert.equal(xml.match(/in_stock/g).length, 2); assert.doesNotMatch(xml, /out_of_stock/);
+  assert.equal((await feed(['30 ML', '50 ML'])).match(/in_stock/g).length, 2, 'el aviso lleva a la de 10 ml, que sigue disponible');
+  assert.match(await feed(['10 ML', '30 ML', '50 ML']), /DD161[^]*?<g:availability>out_of_stock/);
   assert.match(xml, /<g:id>DD161<\/g:id>/);
   assert.match(xml, /https:\/\/www\.aurafragancias\.store\/api\/perfume-art\/DD161\?v=4&amp;notes=peonia/);
   assert.match(xml, /producto\/DD161\?size=10/);

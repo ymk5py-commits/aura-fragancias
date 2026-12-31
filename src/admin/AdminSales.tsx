@@ -13,7 +13,8 @@ import { CostForm, ExpenseForm, SaleForm, inputClass, money, primaryClass, secon
 import AdminConversions from './AdminConversions';
 import AdminImport from './AdminImport';
 import PendingSales from './PendingSales';
-import StockPanel, { type SubscribeStock } from './StockPanel';
+import StockPanel from './StockPanel';
+import { useStock, type SubscribeStock } from './useStock';
 import type { ImportRow } from '../lib/erpImport';
 
 export interface ErpPanelProps {
@@ -33,9 +34,9 @@ export interface ErpPanelProps {
   pendingSales?: Sale[];
   /** Ventas pagadas otro día con fecha de pago dentro del mes elegido: ese cobro suma en este mes. */
   payments?: Sale[];
-  /** Stock por código: se lee al abrir la sección. */
   /** La receta de Costos ya se leyó: alcanza para valorizar el stock, sin esperar las ventas del mes. */
   configurationReady?: boolean;
+  /** Stock por código: se lee al abrir la sección o una venta. */
   onSubscribeStock?: SubscribeStock;
   onSaveStock?: (moves: StockMove[]) => Promise<void>;
 }
@@ -82,6 +83,8 @@ export function ErpPanel(props: ErpPanelProps) {
   const openingLabel = opening ? new Date(`${opening.month}-15T12:00:00Z`).toLocaleDateString('es-PY', { month: 'long', year: 'numeric', timeZone: 'America/Asuncion' }) : '';
   const sizes = useMemo(() => recipeSizes(recipe), [recipe]);
   const pendingSizes = useMemo(() => sizes.filter((size) => packagingMissing(recipe, size)), [recipe, sizes]);
+  const salePrices = useMemo(() => Object.fromEntries(sizes.map((size) => [size, prices[size] ?? 0])), [sizes, prices]);
+  const saleFormStock = useStock(saleForm ? props.onSubscribeStock : undefined);
   const text = query.toLocaleLowerCase().trim();
   const filteredSales = sales.filter((s) => status === 'todos' || s.status === status).filter((s) => !text || [s.customer, s.phone, s.id, s.sourceOrderCode, ...s.items.flatMap((i) => [i.code, i.name])].some((v) => v?.toLocaleLowerCase().includes(text)));
   const filteredExpenses = expenses.filter((e) => type === 'todos' || e.type === type).filter((e) => !text || [e.category, e.description, e.payee].some((v) => v.toLocaleLowerCase().includes(text)));
@@ -181,10 +184,10 @@ export function ErpPanel(props: ErpPanelProps) {
       {rows > 25 && <div className="flex justify-between items-center text-xs text-zinc-500"><span>Página {page} de {pages} · Exportar incluye todos los resultados</span><div className="flex gap-2"><button className={secondaryClass} disabled={page === 1} onClick={() => setPage(page - 1)}>Anterior</button><button className={secondaryClass} disabled={page >= pages} onClick={() => setPage(page + 1)}>Siguiente</button></div></div>}
     </>}
     {/* El stock no depende del mes: no se desarma mientras carga otro período ni si falla otra parte de la caja. */}
-    {props.configurationReady && view === 'stock' && props.onSubscribeStock && props.onSaveStock && <StockPanel products={products} costPerMl={liquidCostPerMl(recipe)} readOnly={props.cajaOnly} subscribe={props.onSubscribeStock} onSave={props.onSaveStock} />}
+    {props.configurationReady && view === 'stock' && props.onSubscribeStock && props.onSaveStock && <StockPanel products={products} costPerMl={liquidCostPerMl(recipe)} prices={salePrices} readOnly={props.cajaOnly} subscribe={props.onSubscribeStock} onSave={props.onSaveStock} />}
     {!loading && !error && view === 'costs' && !props.cajaOnly && <CostForm initial={recipe} onSave={props.onSaveRecipe} />}
     {!loading && !error && view === 'import' && props.onImport && !props.cajaOnly && <AdminImport products={products.map(p => ({ id: p.code, name: p.name }))} sizes={sizes} month={month} onImport={props.onImport} onLoadSnapshot={loadImportSnapshot} />}
-    {saleForm && <SaleForm initial={saleForm} products={products} costs={costs} prices={prices} pendingSizes={pendingSizes} onClose={() => setSaleForm(null)} onSave={(sale) => saveWithNotice('sale', sale)} />}
+    {saleForm && <SaleForm initial={saleForm} products={products} costs={costs} prices={prices} stock={saleFormStock.data} stockError={!!saleFormStock.error} pendingSizes={pendingSizes} onClose={() => setSaleForm(null)} onSave={(sale) => saveWithNotice('sale', sale)} />}
     {expenseForm && <ExpenseForm initial={expenseForm} onClose={() => setExpenseForm(null)} onSave={(expense) => saveWithNotice('expense', expense)} />}
   </div>;
 }

@@ -44,7 +44,9 @@ test('en /api/admin/<operación> la Caja solo guarda ventas y gastos', async () 
   assert.deepEqual([...adminAuth.CAJA_OPERATIONS], ['save-sale', 'save-expense']);
   const ran = [];
   const ops = Object.fromEntries(['confirm-order', 'cancel-order', 'redeem-gift-card', 'save-sale', 'save-expense', 'cost-recipe', 'cash-opening', 'import-ledger', 'stock-moves'].map((op) => [op, async () => { ran.push(op); return null; }]));
+  const refreshed = [];
   const route = load('../src/app/api/admin/[op]/route.ts', {
+    'next/cache': { revalidateTag: (tag) => { refreshed.push([tag, ran.at(-1)].join()); } },
     '../../../../lib/server/adminOps': { ADMIN_OPERATIONS: ops },
     '../../../../lib/server/adminAuth': adminAuth,
     '../../../../lib/server/db': { transaction: (fn) => fn({}) },
@@ -55,6 +57,7 @@ test('en /api/admin/<operación> la Caja solo guarda ventas y gastos', async () 
   for (const op of ['confirm-order', 'cancel-order', 'redeem-gift-card', 'cost-recipe', 'cash-opening', 'import-ledger', 'stock-moves']) assert.equal(await call('caja', op), 403, op);
   for (const op of ['confirm-order', 'cost-recipe']) assert.equal(await call('admin', op), 200, op);
   assert.deepEqual(ran, ['save-sale', 'save-expense', 'confirm-order', 'cost-recipe']);
+  assert.deepEqual(refreshed, ['stock,save-sale', 'stock,confirm-order'], 'la tienda relee el stock solo cuando cambió');
 });
 
 test('las demás rutas de administración siguen siendo solo de administradoras', async () => {

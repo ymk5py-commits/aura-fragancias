@@ -5,11 +5,12 @@
 import type { PoolClient } from 'pg';
 import type { Order } from '../../types';
 import { giftCardEntries, isGiftCard, newGiftCard, orderAmounts, validateGiftCardUse } from '../giftCards';
-import { INITIAL_COSTS, enforceSaleCosts, orderToSale, saleTotals, validateSale, type Sale, type SaleSize } from '../sales';
+import { INITIAL_COSTS, enforceSaleCosts, orderToSale, paraguayDate, saleTotals, validateSale, type Sale, type SaleSize } from '../sales';
 import { recipeCost, recipeSizes, validateCashOpening, validateExpense, validateRecipe, type CashOpening, type CostRecipe, type Expense } from '../erp';
 import type { ImportRow } from '../erpImport';
-import { MAX_STOCK_MOVES, stockCode, validateStockMove, type StockMove } from '../stock';
+import { MAX_STOCK_MOVES, saleStock, stockCode, stockIssue, validateStockMove, type StockMove } from '../stock';
 import { giftCardFromRow, orderFromRow, saleFromRow, snakeifyObject, type Row } from '../supabaseMap';
+import { readStock } from './stockLevels';
 
 const JSON_COLUMNS = new Set(['items', 'costs', 'recipe', 'invoice', 'pagopar_payment']);
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -42,6 +43,24 @@ async function lock(client: PoolClient, name: string) {
 async function costsFor(client: PoolClient): Promise<Record<SaleSize, number>> {
   const { rows } = await client.query('select costs from public.sales_config where id = $1', ['costs']);
   return { ...INITIAL_COSTS, ...((rows[0]?.costs as Partial<Record<SaleSize, number>>) || {}) };
+}
+
+/**
+ * Impide guardar una venta que dejaría un código sin stock. El bloqueo se toma antes de leer y dura hasta
+ * terminar la transacción: dos cuentas que venden a la vez el último frasco no pasan las dos.
+ */
+async function requireStock(client: PoolClient, sale: Sale, previous: Sale | null) {
+  if (sale.status === 'anulada') return;
+  await lock(client, 'stock');
+  if (!(await client.query('select 1 from public.stock_moves limit 1')).rowCount) return; // todavía no se usa el stock
+  const { moves, sales } = await readStock(client, sale.items.map((item) => item.code));
+  const issue = stockIssue(saleStock({ sale, previous, moves, sales }).filter((line) => line.short));
+  if (issue) throw new Error(issue);
+}
+
+/** Una venta anulada que se reactiva vuelve a salir del stock: cuenta desde ahora, como si se cargara de nuevo. */
+async function countFromNow(client: PoolClient, saleId: string) {
+  await client.query('update public.sales set created_at = now() where id = $1', [saleId]);
 }
 
 function saleToRow(sale: Sale): Row {
@@ -102,12 +121,16 @@ export async function confirmOrderAndRecordSale(client: PoolClient, input: { ord
     const sale = orderToSale(merged, costs);
     const error = validateSale(sale);
     if (error) throw new Error(error);
+    await requireStock(client, sale, null);
     await insertRow(client, 'sales', { id: saleId, ...saleToRow(sale) });
   }
   if (saleRow && saleRow.status === 'anulada') {
     if (requireConfirmed) throw new Error('La venta de este pedido está anulada. Revisala en Caja antes de volver a registrarla.');
     const existing = saleFromRow(saleRow);
-    await updateRow(client, 'sales', 'id', saleId, { status: 'pagada', collected: saleTotals(existing).total }, true);
+    const date = paraguayDate();
+    await requireStock(client, { ...existing, status: 'pagada', date }, existing);
+    await updateRow(client, 'sales', 'id', saleId, { status: 'pagada', date, collected: saleTotals(existing).total }, true);
+    await countFromNow(client, saleId);
   }
 
   const activatedAt = Date.now();
@@ -188,9 +211,11 @@ export async function saveSale(client: PoolClient, input: { sale: Sale }) {
   const prevSale = previous.row ? saleFromRow(previous.row) : null;
   const protectedSale = enforceSaleCosts(sale, prevSale, await costsFor(client));
   if (prevSale && (prevSale.sourceOrderId ?? undefined) !== (sale.sourceOrderId ?? undefined)) throw new Error('No se puede cambiar el pedido vinculado.');
+  await requireStock(client, protectedSale, prevSale);
   const row = saleToRow(protectedSale);
   if (previous.exists) await updateRow(client, 'sales', 'id', sale.id, row, true);
   else await insertRow(client, 'sales', { id: sale.id, ...row });
+  if (prevSale?.status === 'anulada' && sale.status !== 'anulada') await countFromNow(client, sale.id);
 }
 
 export async function saveExpense(client: PoolClient, input: { expense: Expense }) {
@@ -242,6 +267,7 @@ export async function saveStockMoves(client: PoolClient, input: { moves: StockMo
     if (ids.has(move.id)) throw new Error('Hay un movimiento repetido en el envío.');
     codes.add(code); ids.add(move.id);
   }
+  await lock(client, 'stock'); // no se cruza con una venta que está controlando el stock
   const known = await client.query(
     'select upper(trim(code)) as code from public.products where upper(trim(code)) = any($1) union select code from public.stock_moves where code = any($1)',
     [[...codes]],

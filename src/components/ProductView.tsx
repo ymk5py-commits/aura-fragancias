@@ -7,6 +7,7 @@ import { useSettings } from '../context/SettingsContext';
 import { useCart } from '../context/CartContext';
 import smartImageLoader from '../lib/imageLoader';
 import { productArtworkUrl } from '../lib/productArtwork';
+import { isSoldOut, sizeInStock } from '../lib/availability';
 import { trackProductView } from '../lib/productEvents';
 import { ShoppingBag, Truck, Minus, Plus, ChevronRight } from 'lucide-react';
 import { Perfume, Review } from '../types';
@@ -35,7 +36,8 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
   const { prices: PRICES } = useSettings();
   const artworkUrl = productArtworkUrl(perfume);
   const { addToCart } = useCart();
-  const [selectedSize, setSelectedSize] = useState<string>(initialSize);
+  const [selectedSize, setSelectedSize] = useState<string>(() => sizeInStock(perfume, PRICES.map((p) => p.size), initialSize));
+  const soldOut = isSoldOut(perfume, selectedSize);
   const [quantity, setQuantity] = useState(1);
   const [copied, setCopied] = useState(false);
   const buyRef = useRef<HTMLButtonElement | null>(null);
@@ -131,9 +133,11 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
                 <h4 className="text-[10px] font-bold uppercase tracking-[0.3em] text-zinc-600 mb-6">Presentación</h4>
                 <div className="grid grid-cols-3 gap-2 sm:gap-4">
                   {PRICES.map((p) => (
-                    <button key={p.size} aria-pressed={selectedSize === p.size} onClick={() => { setSelectedSize(p.size); const url = new URL(window.location.href); url.searchParams.set('size', p.size.split(' ')[0]); window.history.replaceState(null, '', url); }} className={`relative min-h-24 border px-1.5 py-4 transition-all duration-300 sm:px-2 ${selectedSize === p.size ? 'border-aura-wine bg-aura-wine text-white' : 'border-aura-ink/15 text-aura-ink/65 hover:border-aura-wine hover:bg-aura-sand'}`}>
+                    <button key={p.size} disabled={isSoldOut(perfume, p.size)} aria-pressed={selectedSize === p.size} onClick={() => { setSelectedSize(p.size); const url = new URL(window.location.href); url.searchParams.set('size', p.size.split(' ')[0]); window.history.replaceState(null, '', url); }} className={`relative min-h-24 border px-1.5 py-4 transition-all duration-300 sm:px-2 ${isSoldOut(perfume, p.size) ? 'cursor-not-allowed border-dashed border-aura-ink/20 text-aura-ink/60' : selectedSize === p.size ? 'border-aura-wine bg-aura-wine text-white' : 'border-aura-ink/15 text-aura-ink/65 hover:border-aura-wine hover:bg-aura-sand'}`}>
                       <span className="text-[10px] font-bold tracking-widest uppercase mb-1 block">{p.size}</span>
-                      <span className={`font-luxury text-base tabular sm:text-lg ${selectedSize === p.size ? 'text-aura-gold-soft' : 'text-aura-ink'}`}>Gs. {p.price.toLocaleString('es-PY')}</span>
+                      {isSoldOut(perfume, p.size)
+                        ? <span className="text-sm font-semibold">Sin stock</span>
+                        : <span className={`font-luxury text-base tabular sm:text-lg ${selectedSize === p.size ? 'text-aura-gold-soft' : 'text-aura-ink'}`}>Gs. {p.price.toLocaleString('es-PY')}</span>}
                     </button>
                   ))}
                 </div>
@@ -149,8 +153,8 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
                     <button aria-label="Aumentar cantidad" onClick={() => setQuantity((q) => q + 1)} className="p-4 hover:bg-zinc-50 text-zinc-600"><Plus size={16} /></button>
                   </div>
                 </div>
-                <button ref={buyRef} onClick={() => addToCart(perfume, selectedSize, quantity)} className="flex min-h-16 w-full items-center justify-center gap-4 bg-aura-wine px-4 py-4 text-center text-[11px] font-bold uppercase tracking-[0.2em] text-white transition-all hover:bg-aura-ink active:scale-[0.98]">
-                  <ShoppingBag size={20} /> Agregar al Carrito
+                <button ref={buyRef} disabled={soldOut} onClick={() => addToCart(perfume, selectedSize, quantity)} className="flex min-h-16 w-full items-center justify-center gap-4 bg-aura-wine px-4 py-4 text-center text-[11px] font-bold uppercase tracking-[0.2em] text-white transition-all hover:bg-aura-ink active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-aura-sand disabled:text-aura-ink/70">
+                  {soldOut ? 'Sin stock por ahora' : <><ShoppingBag size={20} /> Agregar al Carrito</>}
                 </button>
               </div>
               <div className="grid gap-2 border-b border-aura-ink/15 pb-6 text-xs leading-relaxed text-aura-ink/70">
@@ -203,6 +207,7 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
           anchor={buyRef}
           price={selectedPrice * quantity}
           hint={`${perfume.name} · ${selectedSize}${quantity > 1 ? ` × ${quantity}` : ''}`}
+          soldOut={soldOut}
           onClick={() => addToCart(perfume, selectedSize, quantity)}
         />
 
@@ -235,10 +240,11 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
                     </h3>
                   </div>
                   <button
-                    onClick={(e) => { e.preventDefault(); e.stopPropagation(); addToCart(p, PRICES[1].size); }}
-                    className="mt-2 min-h-11 w-full border border-zinc-200 py-2 text-[9px] font-bold tracking-[0.2em] uppercase text-zinc-600 hover:border-aura-ink hover:text-aura-ink transition-colors"
+                    disabled={isSoldOut(p, sizeInStock(p, PRICES.map((price) => price.size), PRICES[1].size))}
+                    onClick={(e) => { e.preventDefault(); e.stopPropagation(); addToCart(p, sizeInStock(p, PRICES.map((price) => price.size), PRICES[1].size)); }}
+                    className="mt-2 min-h-11 w-full border border-zinc-200 py-2 text-[9px] font-bold tracking-[0.2em] uppercase text-zinc-600 hover:border-aura-ink hover:text-aura-ink transition-colors disabled:border-dashed disabled:hover:border-zinc-200 disabled:hover:text-zinc-600"
                   >
-                    Agregar
+                    {isSoldOut(p, sizeInStock(p, PRICES.map((price) => price.size), PRICES[1].size)) ? 'Sin stock' : 'Agregar'}
                   </button>
                 </Link>
               ))}

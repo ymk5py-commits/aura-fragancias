@@ -12,6 +12,7 @@ import { toItem, gaBeginCheckout, gaGenerateLead } from '../lib/gtag';
 import { newOrderId, uploadReceipt, saveOrder, validateReceipt, RECEIPT_ACCEPT } from '../lib/ordersService';
 import { errorDetail, errorText, reportIncident } from '../lib/incidentsService';
 import { PAY_TRANSFER } from '../lib/payments';
+import { cartStockIssue } from '../lib/stockCheck';
 import {
   normalizePhone, normalizeRuc, parseGs, validateAddress, validateCity, validateName,
   validatePhone, validateRazonSocial, validateRuc, validateShippingCost,
@@ -93,6 +94,7 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
   const [receipt, setReceipt] = useState<File | null>(null);
   const [receiptErr, setReceiptErr] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [checking, setChecking] = useState(false);
 
   const subtotal = cart.reduce((acc, item) => acc + (item.price * item.quantity), 0);
   const merchandiseSubtotal = cart.filter(item => !isGiftCard(item)).reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -138,8 +140,9 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Paso 1 -> 2: valida los datos y muestra los datos bancarios. */
-  const goToPayment = () => {
+  /** Paso 1 -> 2: valida los datos, controla el stock y muestra los datos bancarios. */
+  const goToPayment = async () => {
+    if (checking) return;
     const errs: Partial<Record<Field, string>> = {};
     const check = (field: Field, msg: string | null) => { if (msg) errs[field] = msg; };
     check('name', validateName(formData.name));
@@ -170,6 +173,15 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
       return;
     }
     setError(null);
+    // Antes de transferir, no después: así nadie paga un perfume que no hay.
+    setChecking(true);
+    const stockIssue = await cartStockIssue(cart);
+    setChecking(false);
+    if (stockIssue) {
+      setError(stockIssue);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     setOrderId((prev) => prev || newOrderId());
     setStep('pago');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -346,8 +358,8 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
 
       <div className="container mx-auto px-4 sm:px-12">
         {error && (
-          <div className="mb-6 bg-red-50 border border-red-100 text-red-600 px-6 py-4 rounded-sm text-xs font-bold tracking-widest uppercase animate-fade-in flex items-center gap-3">
-            <Info size={16} />
+          <div role="alert" className="mb-6 bg-red-50 border border-red-100 text-red-600 px-6 py-4 rounded-sm text-xs font-bold tracking-widest uppercase animate-fade-in flex items-center gap-3">
+            <Info size={16} className="shrink-0" />
             {error}
           </div>
         )}
@@ -567,14 +579,14 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
 
                         {step === 'datos' && (
                           <div className="flex items-center gap-3 mt-2">
-                            <button onClick={() => onUpdateQuantity(item.id, -1)} className="p-1 hover:bg-zinc-100 rounded-full transition-colors">
+                            <button disabled={checking} onClick={() => onUpdateQuantity(item.id, -1)} className="p-1 hover:bg-zinc-100 rounded-full transition-colors">
                               <Minus size={12} className="text-zinc-400" />
                             </button>
                             <span className="text-[10px] font-bold text-zinc-900">{item.quantity}</span>
-                            <button onClick={() => onUpdateQuantity(item.id, 1)} className="p-1 hover:bg-zinc-100 rounded-full transition-colors">
+                            <button disabled={checking} onClick={() => onUpdateQuantity(item.id, 1)} className="p-1 hover:bg-zinc-100 rounded-full transition-colors">
                               <Plus size={12} className="text-zinc-400" />
                             </button>
-                            <button onClick={() => onRemoveItem(item.id)} className="ml-2 p-1 hover:bg-red-50 text-zinc-300 hover:text-red-500 rounded-full transition-colors">
+                            <button disabled={checking} onClick={() => onRemoveItem(item.id)} className="ml-2 p-1 hover:bg-red-50 text-zinc-300 hover:text-red-500 rounded-full transition-colors">
                               <Trash2 size={12} />
                             </button>
                           </div>
@@ -648,10 +660,11 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
               {step === 'datos' ? (
                 <button
                   onClick={goToPayment}
-                  className="w-full bg-aura-ink text-white py-4 sm:py-5 rounded-sm text-[10px] sm:text-[11px] font-bold tracking-[0.2em] uppercase flex items-center justify-center gap-3 hover:bg-aura-gold transition-all shadow-[0_10px_30px_-10px_rgba(12,10,9,0.4)] active:scale-95"
+                  disabled={checking}
+                  className="w-full bg-aura-ink text-white py-4 sm:py-5 rounded-sm text-[10px] sm:text-[11px] font-bold tracking-[0.2em] uppercase flex items-center justify-center gap-3 hover:bg-aura-gold transition-all shadow-[0_10px_30px_-10px_rgba(12,10,9,0.4)] active:scale-95 disabled:opacity-60"
                 >
-                  <Landmark size={17} />
-                  CONTINUAR AL PAGO
+                  {checking ? <Loader2 size={17} className="animate-spin" /> : <Landmark size={17} />}
+                  {checking ? 'CONTROLANDO STOCK…' : 'CONTINUAR AL PAGO'}
                 </button>
               ) : (
                 <button

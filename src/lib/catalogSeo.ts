@@ -38,7 +38,7 @@ export function productGroup(p: Perfume, settings: SiteSettings, description: st
       offers: {
         '@type': 'Offer', url: `${SITE}${productLink(p.code, key)}`,
         price: settings[`price${key}`], priceCurrency: 'PYG',
-        availability: 'https://schema.org/InStock', itemCondition: 'https://schema.org/NewCondition',
+        availability: `https://schema.org/${p.soldOut?.includes(`${key} ML`) ? 'OutOfStock' : 'InStock'}`, itemCondition: 'https://schema.org/NewCondition',
         seller: { '@type': 'Organization', name: 'Äura Fragancias' },
         // El delivery se cotiza por destino; no declarar una tarifa gratis universal.
       },

@@ -69,7 +69,8 @@ export function expenseFromRow(row: Row): Expense {
 }
 
 export function stockMoveFromRow(row: Row): StockMove {
-  return { ...(camelizeRow(row) as unknown as StockMove), id: String(row.id) };
+  // `numeric` llega como número por PostgREST y como texto por node-postgres.
+  return { ...(camelizeRow(row) as unknown as StockMove), id: String(row.id), ml: Number(row.ml) };
 }
 
 /** Columnas de pedidos que la app puede escribir (todo lo demás lo decide el servidor o la base). */

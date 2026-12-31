@@ -36,7 +36,7 @@ const AdminOrders: React.FC = () => {
     return () => unsub?.();
   }, []);
 
-  const notify = (m: string) => { setToast(m); setTimeout(() => setToast(''), 4000); };
+  const notify = (m: string) => { setToast(m); setTimeout(() => setToast((current) => current === m ? '' : current), Math.max(4000, m.length * 70)); };
 
   const filtered = useMemo(() => {
     const q = query.toLowerCase().trim();
@@ -54,8 +54,10 @@ const AdminOrders: React.FC = () => {
     if (!o.id) return;
     if (!confirm(`¿Confirmar la venta ${o.orderId} por ${fmt(o.total)}?\n\nSe marcará como pagada y se enviará la conversión a Meta.`)) return;
     setBusy(o.id);
+    let confirmed = false;
     try {
       await confirmOrderAndRecordSale(o.id, { paidAt: Date.now() });
+      confirmed = true;
       const res = await fetch('/api/meta-capi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(await adminAuthHeaders()) },
@@ -75,8 +77,9 @@ const AdminOrders: React.FC = () => {
       if (json.skipped) notify('Pedido confirmado. (Falta META_CAPI_TOKEN para enviar la conversión a Meta.)');
       else if (json.ok) notify(`✓ Venta ${o.orderId} confirmada y Purchase enviado a Meta.`);
       else notify(`Pedido confirmado, pero Meta rechazó el evento: ${JSON.stringify(json.meta?.error || json).slice(0, 120)}`);
-    } catch {
-      notify('No se pudo completar la confirmación. Revisá el estado del pedido antes de reintentar.');
+    } catch (error) {
+      // Si el servidor no lo confirmó, su motivo dice qué hacer (por ejemplo, qué código no tiene stock).
+      notify(confirmed ? 'Pedido confirmado, pero no se pudo enviar la conversión a Meta.' : error instanceof Error && !(error instanceof TypeError) ? error.message : 'No se pudo completar la confirmación. Revisá el estado del pedido antes de reintentar.');
     } finally {
       setBusy(null);
     }

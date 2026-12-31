@@ -360,6 +360,107 @@ test('stock: con las filas reales, vender descuenta y anular devuelve', async ()
   assert.equal((await level()).ml, 200);
 });
 
+
+// ----------------------------------------------------------------- vender sin stock
+const hoy = () => loadTs('src/lib/sales.ts').paraguayDate();
+/** Venta de Caja de hoy: `quantity` frascos de 30 ml de un código. */
+const ventaDe = (id, code, quantity = 1, fields = {}) => ({ ...venta, id, date: hoy(), items: [{ ...venta.items[0], code, quantity }], collected: 70000 * quantity, ...fields });
+const cargar = (code, kind, ml) => run('saveStockMoves', { moves: [{ id: `STOCK-${code}-${kind}-${ml}`.replace('.', '_'), code, kind, ml, notes: '' }] });
+const existe = (id) => count('sales', 'id = $1', [id]);
+test('sin stock: Caja no guarda la venta si el código está en cero, no alcanza o nunca se cargó', async () => {
+  await db.query("insert into public.products (id, code, name) select c, c, c from unnest(array['S01','S02','S03','S04','S05','S06','S07','S08']) c");
+  await cargar('S01', 'conteo', 0); await cargar('S02', 'conteo', 29.9);
+  await assert.rejects(run('saveSale', { sale: ventaDe('ss-1', 'S01') }), /S01 no tiene stock\./);
+  await assert.rejects(run('saveSale', { sale: ventaDe('ss-2', 'S02') }), /S02 no alcanza: quedan 29,9 ml y la venta lleva 30 ml/);
+  await assert.rejects(run('saveSale', { sale: ventaDe('ss-3', 's03 ') }), /S03 no tiene stock cargado/);
+  assert.equal(await existe('ss-1') + await existe('ss-2') + await existe('ss-3'), 0);
+  await cargar('S02', 'entrada', 0.1);
+  await run('saveSale', { sale: ventaDe('ss-2', 'S02') });
+  assert.equal(await existe('ss-2'), 1, 'justo lo que queda se vende');
+});
+test('sin stock: dos cuentas venden a la vez el último frasco y pasa una sola', async () => {
+  await cargar('S04', 'conteo', 30);
+  const results = await Promise.allSettled(['a', 'b', 'c'].map((n) => run('saveSale', { sale: ventaDe(`ss-ultimo-${n}`, 'S04') })));
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  for (const r of results.filter((x) => x.status === 'rejected')) assert.match(r.reason.message, /S04 no tiene stock/);
+  assert.equal(await count('sales', "id like 'ss-ultimo-%'"), 1);
+});
+test('sin stock: vale el conteo corregido aunque esté a un milisegundo del anterior', async () => {
+  await db.query("insert into public.stock_moves (id, code, kind, ml, created_at) values ('S05-mal', 'S05', 'conteo', 2300, '2026-10-01T13:52:49.123456Z'), ('S05-bien', 'S05', 'conteo', 230, '2026-10-01T13:52:49.124456Z')");
+  await assert.rejects(run('saveSale', { sale: ventaDe('ss-5', 'S05', 10) }), /quedan 230 ml y la venta lleva 300 ml/);
+});
+test('sin stock: una venta guardada se puede editar, no puede llevar más de lo que hay y anularla libera los ml', async () => {
+  await cargar('S06', 'conteo', 60);
+  await run('saveSale', { sale: ventaDe('ss-6', 'S06', 2) });
+  await run('saveSale', { sale: { ...(await saleAsClient('ss-6')), customer: 'Otro nombre' } });
+  const saved = await saleAsClient('ss-6');
+  await assert.rejects(run('saveSale', { sale: { ...saved, items: [{ ...saved.items[0], quantity: 3 }], collected: 210000 } }), /S06 no alcanza: quedan 60 ml y la venta lleva 90 ml/);
+  assert.equal((await saleAsClient('ss-6')).items[0].quantity, 2);
+  await assert.rejects(run('saveSale', { sale: ventaDe('ss-6b', 'S06') }), /S06 no tiene stock/);
+  await run('saveSale', { sale: { ...(await saleAsClient('ss-6')), status: 'anulada' } });
+  await run('saveSale', { sale: ventaDe('ss-6b', 'S06') });
+  await assert.rejects(run('saveSale', { sale: { ...(await saleAsClient('ss-6')), status: 'pagada' } }), /S06 no alcanza: quedan 30 ml/);
+  assert.equal((await saleAsClient('ss-6')).status, 'anulada');
+});
+test('sin stock: el tester, las ventas anteriores al conteo y el historial importado no se bloquean', async () => {
+  await run('saveSale', { sale: ventaDe('ss-tester', 'S01', 1, { items: [{ ...venta.items[0], code: 'S01', size: 'TESTER', unitPrice: 6000, unitCost: 2500 }], collected: 6000 }) });
+  await run('saveSale', { sale: ventaDe('ss-vieja', 'S01', 1, { date: '2026-10-04' }) });
+  await run('importLedger', { rows: [{ key: 'sheet_aura_stock_1_1_sale', kind: 'sale', record: { ...ventaDe('sheet_aura_stock_1_1_sale', 'S01'), date: '2026-10-04' }, errors: [] }] });
+  assert.equal(await existe('ss-tester') + await existe('ss-vieja') + await existe('sheet_aura_stock_1_1_sale'), 3);
+});
+test('sin stock: un pedido web no se confirma hasta cargar lo que falta, y queda pendiente sin cambios', async () => {
+  await insert(db, 'orders', { id: 'webss', ...pedido, order_id: 'AURA-SINSTOCK', items: [{ ...pedido.items[0], code: 'S07' }] });
+  await cargar('S07', 'conteo', 20);
+  await assert.rejects(run('confirmOrderAndRecordSale', { orderId: 'webss', paymentFields: { paidAt: Date.now() } }), /S07 no alcanza: quedan 20 ml y la venta lleva 50 ml/);
+  const order = await one("select status, paid_at from public.orders where id = 'webss'");
+  assert.equal(order.status, 'pendiente'); assert.equal(order.paid_at, null); assert.equal(await existe('web_webss'), 0);
+  await cargar('S07', 'entrada', 30);
+  await run('confirmOrderAndRecordSale', { orderId: 'webss', paymentFields: { paidAt: Date.now() } });
+  assert.equal(await existe('web_webss'), 1);
+  // Cancelado, vendido a otra persona y vuelto a abrir: ya no hay para ese pedido.
+  await run('cancelOrderAndSale', { orderId: 'webss' });
+  await run('saveSale', { sale: ventaDe('ss-7', 'S07') });
+  await db.query("update public.orders set status = 'pendiente' where id = 'webss'");
+  await assert.rejects(run('confirmOrderAndRecordSale', { orderId: 'webss' }), /S07 no alcanza: quedan 20 ml/);
+  assert.equal((await one("select status from public.sales where id = 'web_webss'")).status, 'anulada');
+});
+test('sin stock: volver a confirmar un pedido de antes del conteo pide stock, descuenta y queda con la fecha de hoy', async () => {
+  await db.query("insert into public.products (id, code, name) values ('S09', 'S09', 'S09')");
+  await insert(db, 'orders', { id: 'webvieja', ...pedido, order_id: 'AURA-REABIERTO', items: [{ ...pedido.items[0], code: 'S09' }] });
+  await cargar('S09', 'conteo', 50);
+  await run('confirmOrderAndRecordSale', { orderId: 'webvieja', paymentFields: { paidAt: Date.now() } });
+  await db.query("update public.sales set date = current_date - 5, created_at = now() - interval '5 days' where id = 'web_webvieja'");
+  await run('cancelOrderAndSale', { orderId: 'webvieja' });
+  await cargar('S09', 'conteo', 0);
+  await db.query("update public.orders set status = 'pendiente' where id = 'webvieja'");
+  await assert.rejects(run('confirmOrderAndRecordSale', { orderId: 'webvieja' }), /S09 no tiene stock/);
+  assert.equal((await one("select status from public.sales where id = 'web_webvieja'")).status, 'anulada');
+  await cargar('S09', 'entrada', 50);
+  await run('confirmOrderAndRecordSale', { orderId: 'webvieja' });
+  const sale = await one("select status, date, created_at > now() - interval '1 minute' as reciente from public.sales where id = 'web_webvieja'");
+  assert.equal(sale.status, 'pagada'); assert.equal(sale.date, hoy()); assert.equal(sale.reciente, true);
+  const { stockByCode } = loadTs('src/lib/server/stockLevels.ts');
+  assert.equal((await transaction((client) => stockByCode(client))).S09, 0);
+});
+test('sin stock: reactivar en Caja una venta anulada antes del conteo del día pide stock y descuenta', async () => {
+  await db.query("insert into public.products (id, code, name) values ('S10', 'S10', 'S10')");
+  await cargar('S10', 'conteo', 30);
+  await run('saveSale', { sale: ventaDe('ss-10', 'S10') });
+  await run('saveSale', { sale: { ...(await saleAsClient('ss-10')), status: 'anulada' } });
+  await cargar('S10', 'conteo', 0);
+  await assert.rejects(run('saveSale', { sale: { ...(await saleAsClient('ss-10')), status: 'pagada' } }), /S10 no tiene stock/);
+  await cargar('S10', 'entrada', 30);
+  await run('saveSale', { sale: { ...(await saleAsClient('ss-10')), status: 'pagada' } });
+  const { stockByCode } = loadTs('src/lib/server/stockLevels.ts');
+  assert.equal((await transaction((client) => stockByCode(client))).S10, 0);
+});
+test('sin stock: la tienda recibe lo que queda de cada código, igual que el panel', async () => {
+  const { stockByCode } = loadTs('src/lib/server/stockLevels.ts');
+  const levels = await transaction((client) => stockByCode(client));
+  assert.equal(levels.S01, 0); assert.equal(levels.S02, 0); assert.equal(levels.S04, 0); assert.equal(levels.S05, 230); assert.equal(levels.S06, 30); assert.equal(levels.S07, 20);
+  assert.equal('S03' in levels, false, 'sin cargar no figura');
+});
+
 test('sesiones: aura_revoke_sessions cierra solo las sesiones de la cuenta y únicamente la ejecuta el usuario del servidor', async () => {
   const a = '00000000-0000-0000-0000-0000000000a1';
   const b = '00000000-0000-0000-0000-0000000000b1';
@@ -407,7 +508,7 @@ test('pedidos: reabrir y confirmar recupera la misma venta con sus costos histó
   const after = await one("select * from public.sales where id = 'web_web1'");
   assert.equal(after.status, 'pagada');
   assert.deepEqual(after.items, before.items);
-  assert.deepEqual(after.created_at, before.created_at);
+  assert.ok(after.created_at >= before.created_at, 'vuelve a salir del stock desde ahora');
 });
 test('pedidos: el importador no registra pendientes y confirmar guarda solo los datos de cobro permitidos', async () => {
   await insert(db, 'orders', { id: 'pending1', ...pedido, order_id: 'AURA-PEND01' });

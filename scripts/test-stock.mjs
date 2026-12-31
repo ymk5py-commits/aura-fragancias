@@ -138,6 +138,133 @@ test('con decimales el stock y los totales salen exactos, sin restos de la suma'
   assert.equal(total.ml, 0.3);
 });
 
+// ------------------------------------------------------------ vender sin stock
+const shortages = (sale, { previous = null, moves = [move()], sales = [] } = {}) => stock.saleStock({ sale, previous, moves, sales }).filter((line) => line.short);
+const fresh = (fields = {}) => ({ ...sold({ id: 'nueva', ...fields }), createdAt: undefined });
+
+test('sin stock no se vende: ni en cero, ni sin cargar, ni más de lo que queda', () => {
+  assert.equal(shortages(fresh(), { moves: [move({ ml: 30 })] }).length, 0, 'justo lo que queda se vende');
+  const [line] = shortages(fresh(), { moves: [move({ ml: 29.99 })] });
+  assert.equal(line.code, 'CC001'); assert.equal(line.available, 29.99); assert.equal(line.needed, 30);
+  assert.equal(shortages(fresh(), { moves: [move({ ml: 0 })] })[0].available, 0);
+  assert.equal(shortages(fresh({ items: [item({ code: 'DD040' })] }))[0].available, null, 'nunca se cargó');
+  assert.equal(shortages(fresh({ items: [item({ code: ' dd040 ' })] }), { moves: [move({ code: 'DD040', ml: 30 })] }).length, 0, 'el código se compara sin espacios ni minúsculas');
+});
+
+test('se suma todo lo que la venta lleva del mismo código y se descuenta lo ya vendido', () => {
+  const twoLines = [item({ size: '50 ML' }), item({ size: '10 ML', quantity: 2 })];
+  assert.equal(shortages(fresh({ items: twoLines }), { moves: [move({ ml: 70 })] }).length, 0);
+  assert.equal(shortages(fresh({ items: twoLines }), { moves: [move({ ml: 69 })] })[0].needed, 70);
+  assert.equal(shortages(fresh(), { moves: [move({ ml: 50 })], sales: [sold()] })[0].available, 20);
+  assert.equal(shortages(fresh(), { moves: [move({ ml: 50 })], sales: [sold({ status: 'anulada' })] }).length, 0, 'lo anulado volvió al stock');
+  const mixed = shortages(fresh({ items: [item(), item({ code: 'DD040' })] }), { moves: [move(), move({ code: 'DD040', ml: 5 })] });
+  assert.deepEqual([...mixed.map((l) => l.code)], ['DD040'], 'solo se marca el que falta');
+});
+
+test('los testers y las ventas anuladas no necesitan stock', () => {
+  assert.equal(shortages(fresh({ items: [item({ size: 'TESTER' })] }), { moves: [move({ ml: 0 })] }).length, 0);
+  assert.equal(shortages(fresh({ status: 'anulada' }), { moves: [move({ ml: 0 })] }).length, 0);
+});
+
+test('una venta anterior al conteo se puede registrar: el conteo ya la incluye', () => {
+  const past = fresh({ date: '2026-12-08' });
+  const [line] = stock.saleStock({ sale: past, previous: null, moves: [move({ ml: 0 })], sales: [] });
+  assert.equal(line.short, false); assert.equal(line.deducts, false); assert.equal(line.after, 0);
+  assert.equal(shortages(fresh({ date: '2026-12-10' }), { moves: [move({ ml: 0 })] }).length, 1, 'una venta nueva con la fecha del conteo sí descuenta');
+});
+
+test('editar una venta guardada no pide stock de nuevo, salvo que lleve más', () => {
+  const saved = sold({ id: 'v1' }); const world = { previous: saved, moves: [move({ ml: 30 })], sales: [saved] };
+  assert.equal(shortages({ ...saved, status: 'pendiente' }, world).length, 0);
+  const [more] = shortages({ ...saved, items: [item({ quantity: 2 })] }, world);
+  assert.equal(more.available, 30, 'lo que ya tenía la venta cuenta como disponible para ella'); assert.equal(more.needed, 60);
+  // Ya estaba en negativo: cambiar el cliente o bajar la cantidad se permite; llevar más, no.
+  const negative = { previous: sold({ id: 'v1', items: [item({ quantity: 3 })] }), moves: [move({ ml: 30 })], sales: [sold({ id: 'v1', items: [item({ quantity: 3 })] })] };
+  assert.equal(shortages(sold({ id: 'v1', items: [item({ quantity: 3 })] }), negative).length, 0);
+  assert.equal(shortages(sold({ id: 'v1', items: [item({ quantity: 2 })] }), negative).length, 0);
+  assert.equal(shortages(sold({ id: 'v1', items: [item({ quantity: 4 })] }), negative).length, 1);
+  // Código que nunca se cargó, en una venta ya guardada.
+  const uncounted = sold({ id: 'v2', items: [item({ code: 'UU013' })] });
+  assert.equal(shortages(uncounted, { previous: uncounted, sales: [uncounted] }).length, 0);
+  assert.equal(shortages({ ...uncounted, items: [item({ code: 'UU013', quantity: 2 })] }, { previous: uncounted, sales: [uncounted] }).length, 1);
+});
+
+test('reactivar una venta anulada vuelve a pedir stock', () => {
+  const cancelled = sold({ id: 'v1', status: 'anulada' });
+  assert.equal(shortages({ ...cancelled, status: 'pagada' }, { previous: cancelled, moves: [move({ ml: 10 })], sales: [cancelled] }).length, 1);
+  assert.equal(shortages({ ...cancelled, status: 'pagada' }, { previous: cancelled, moves: [move({ ml: 30 })], sales: [cancelled] }).length, 0);
+  // Cargada y anulada antes del conteo del mismo día: el conteo encontró el perfume de vuelta, así que sale otra vez.
+  const early = sold({ id: 'v2', status: 'anulada', date: '2026-12-10', createdAt: '2026-12-10T12:00:00Z' });
+  const reopen = (ml) => stock.saleStock({ sale: { ...early, status: 'pagada' }, previous: early, moves: [move({ ml })], sales: [early] })[0];
+  assert.equal(reopen(0).short, true);
+  assert.equal(reopen(30).short, false); assert.equal(reopen(30).after, 0); assert.equal(reopen(30).deducts, true);
+});
+
+test('la tienda relee el stock como mucho cada 5 segundos, y una lectura fallida no queda guardada', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { recentStock } = loadTs('src/lib/server/stockLevels.ts');
+  let reads = 0; let fail = false;
+  const client = { query: async (sql) => {
+    if (!sql.includes('stock_moves')) return { rows: [] };
+    reads += 1;
+    if (fail) throw new Error('sin conexión');
+    return { rows: [{ id: 'a', code: 'CC001', kind: 'conteo', ml: '30.00', notes: '', created_at: new Date('2026-12-10T15:00:00Z') }] };
+  } };
+  const [one, two] = await Promise.all([recentStock(client), recentStock(client)]);
+  assert.equal(one.CC001, 30); assert.equal(two.CC001, 30); assert.equal(reads, 1);
+  t.mock.timers.tick(4_000); await recentStock(client); assert.equal(reads, 1);
+  t.mock.timers.tick(2_000); fail = true;
+  await assert.rejects(recentStock(client), /sin conexión/); assert.equal(reads, 2);
+  fail = false;
+  assert.equal((await recentStock(client)).CC001, 30); assert.equal(reads, 3);
+});
+
+test('las fechas de la base llegan como Date y no pierden los milisegundos', () => {
+  // Así se corrigieron los conteos del 30/12: la corrección está 1 ms después del original.
+  const rows = [move({ ml: 2300, createdAt: new Date('2026-12-30T13:52:49.123Z') }), move({ ml: 230, createdAt: new Date('2026-12-30T13:52:49.124Z') })];
+  assert.equal(level(rows).ml, 230);
+  const [line] = shortages(fresh({ date: '2026-12-30', items: [item({ quantity: 10 })] }), { moves: rows });
+  assert.equal(line.available, 230);
+});
+
+test('el aviso dice qué código falta y cuánto queda', () => {
+  const text = (list) => stock.stockIssue(list);
+  assert.equal(text([]), null);
+  assert.match(text([{ code: 'CC001', available: 17.7, needed: 30 }]), /CC001.*17,7 ml.*30 ml/);
+  assert.match(text([{ code: 'CC009', available: 0, needed: 30 }]), /CC009 no tiene stock/);
+  assert.match(text([{ code: 'CC009', available: -20, needed: 30 }]), /CC009 no tiene stock/);
+  assert.match(text([{ code: 'DD019', available: null, needed: 30 }]), /DD019 no tiene stock cargado/);
+  const two = text([{ code: 'CC009', available: 0, needed: 30 }, { code: 'DD019', available: null, needed: 10 }]);
+  assert.match(two, /CC009/); assert.match(two, /DD019/);
+});
+
+// ------------------------------------------------------------ valor de venta
+test('valor de venta: frascos enteros de cada código por el precio de la presentación', () => {
+  const rows = stock.stockRows({ products, moves: [move({ ml: 258.8 }), move({ code: 'DD040', ml: 49.9 })], sales: [], costPerMl: 186.6 });
+  const values = stock.saleValues(rows, { '50 ML': 120000, '10 ML': 30000, TESTER: 6000, '30 ML': 70000, '100 ML': 0 });
+  assert.deepEqual([...values.map((v) => v.size)], ['10 ML', '30 ML', '50 ML'], 'sin tester ni presentaciones sin precio, de menor a mayor');
+  const [ten, thirty, fifty] = values;
+  assert.equal(ten.units, 25 + 4); assert.equal(ten.value, 29 * 30000); assert.equal(ten.leftMl, 18.7);
+  assert.equal(thirty.units, 8 + 1); assert.equal(thirty.value, 9 * 70000);
+  assert.equal(fifty.units, 5 + 0, 'el resto de un código no completa el frasco de otro'); assert.equal(fifty.value, 600000); assert.equal(fifty.leftMl, 58.7);
+});
+
+test('valor de venta: lo que está en cero, en negativo o sin cargar no suma', () => {
+  assert.equal(stock.bottles(null, '10 ML'), 0); assert.equal(stock.bottles(-50, '10 ML'), 0); assert.equal(stock.bottles(0, '10 ML'), 0);
+  assert.equal(stock.bottles(9.99, '10 ML'), 0); assert.equal(stock.bottles(10, '10 ML'), 1); assert.equal(stock.bottles(60.0, '30 ML'), 2);
+  assert.equal(stock.bottles(500, 'TESTER'), 0);
+  const [ten] = stock.saleValues([{ code: 'A', name: '', ml: -50 }, { code: 'B', name: '', ml: null }], { '10 ML': 30000 });
+  assert.equal(ten.units, 0); assert.equal(ten.value, 0); assert.equal(ten.leftMl, 0);
+});
+
+// ------------------------------------------------------------ tienda
+test('tienda: marca sin stock solo las presentaciones que no entran en lo que queda', () => {
+  assert.deepEqual([...stock.soldOutSizes(50)], []);
+  assert.deepEqual([...stock.soldOutSizes(49.99)], ['50 ML']);
+  assert.deepEqual([...stock.soldOutSizes(17.7)], ['30 ML', '50 ML']);
+  for (const none of [0, -5, 9.9, null]) assert.deepEqual([...stock.soldOutSizes(none)], ['10 ML', '30 ML', '50 ML'], String(none));
+});
+
 test('valida los movimientos antes de guardar', () => {
   const ok = { id: 'STOCK-1', code: 'CC001', kind: 'conteo', ml: 0, notes: '' };
   assert.equal(stock.validateStockMove(ok), null, 'contar cero es válido');
@@ -150,4 +277,33 @@ test('valida los movimientos antes de guardar', () => {
   ]) assert.ok(stock.validateStockMove({ ...ok, ...bad }), JSON.stringify(bad));
   assert.match(stock.validateStockMove({ ...ok, ml: 1500000 }), /máximo/);
   assert.ok(stock.validateStockMove(null));
+});
+
+test('tienda: el carrito se controla por código, sumando presentaciones, sin decir cuántos mililitros quedan', () => {
+  const levels = { CC001: 60, DD040: 5 };
+  const line = (code, size, quantity) => ({ code, size, quantity });
+  const check = (lines, stockLevels = levels) => JSON.parse(JSON.stringify(stock.cartShort(lines, stockLevels)));
+  assert.deepEqual(check([line('CC001', '30 ML', 2)]), []);
+  assert.deepEqual(check([line('CC001', '50 ML', 1), line('CC001', '10 ML', 1)]), []);
+  assert.deepEqual(check([line('CC001', '50 ML', 1), line('cc001', '30 ML', 1)]), [{ code: 'CC001', soldOut: false }]);
+  assert.deepEqual(check([line('DD040', '10 ML', 1), line('UU013', '10 ML', 1)]), [{ code: 'DD040', soldOut: true }, { code: 'UU013', soldOut: true }]);
+  assert.deepEqual(check([line('UU013', '50 ML', 9)], null), [], 'sin stock cargado en el sistema no se controla');
+});
+
+test('tienda: el pedido de control valida lo que manda el navegador', () => {
+  const ok = [{ code: 'CC001', size: '30 ML', quantity: 1 }];
+  assert.deepEqual(JSON.parse(JSON.stringify(stock.parseCartLines({ items: [{ ...ok[0], extra: 'x' }] }))), ok);
+  for (const bad of [null, 'x', [], {}, { items: 'x' }, { items: [] }, { items: Array(51).fill(ok[0]) },
+    ...[{ code: '' }, { code: 5 }, { code: 'x'.repeat(61) }, { size: '20 ML' }, { size: 'TESTER' }, { size: null }, { quantity: 0 }, { quantity: 1.5 }, { quantity: '2' }, { quantity: 1001 }].map((c) => ({ items: [{ ...ok[0], ...c }] })),
+  ]) assert.equal(stock.parseCartLines(bad), null, JSON.stringify(bad)?.slice(0, 80));
+});
+
+test('tienda: si la presentación elegida no tiene stock se ofrece la más grande que entra', () => {
+  const { isSoldOut, sizeInStock } = loadTs('src/lib/availability.ts');
+  const sizes = ['10 ML', '30 ML', '50 ML'];
+  assert.equal(sizeInStock({}, sizes, '30 ML'), '30 ML');
+  assert.equal(sizeInStock({ soldOut: ['50 ML'] }, sizes, '50 ML'), '30 ML');
+  assert.equal(sizeInStock({ soldOut: ['30 ML', '50 ML'] }, sizes, '30 ML'), '10 ML');
+  assert.equal(sizeInStock({ soldOut: sizes }, sizes, '30 ML'), '30 ML');
+  assert.equal(isSoldOut({}, '30 ML'), false); assert.equal(isSoldOut({ soldOut: ['30 ML'] }, '30 ML'), true);
 });

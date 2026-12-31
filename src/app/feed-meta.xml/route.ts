@@ -2,6 +2,7 @@ import { getVisibleProducts, getSettings } from '../../lib/serverData';
 import { SITE } from '../../lib/site';
 import { buildProductDescription } from '../../lib/productCopy';
 import { productArtworkUrl } from '../../lib/productArtwork';
+import { isSoldOut } from '../../lib/availability';
 import { GIFT_CARD_CODE, GIFT_CARD_IMAGE, GIFT_CARD_MIN, GIFT_CARD_DAYS } from '../../lib/giftCards';
 
 // Feed exclusivo para el catálogo de Meta (Advantage+ catalog ads).
@@ -48,7 +49,7 @@ export async function GET() {
       <description>${desc}</description>
       <link>${SITE}/producto/${esc(p.code)}?size=10</link>
       <g:image_link>${img}</g:image_link>
-      <g:availability>in_stock</g:availability>
+      <g:availability>${isSoldOut(p, '10 ML') ? 'out_of_stock' : 'in_stock'}</g:availability>
       <g:price>${settings.price10} PYG</g:price>
       <g:brand>Äura Fragancias</g:brand>
       <g:condition>new</g:condition>

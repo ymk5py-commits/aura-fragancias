@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { loadTs } from './lib/load-ts.mjs';
 import { resolveSitemap } from 'next/dist/build/webpack/loaders/metadata/resolve-route-data.js';
 
 function load(file, imports, globals = {}) {
@@ -26,15 +27,23 @@ const catalogNotes = load('../src/lib/catalogNotes.ts', {});
 const artwork = load('../src/lib/productArtwork.ts', { './catalogNotes': catalogNotes });
 const seo = load('../src/lib/catalogSeo.ts', { './site': { SITE: 'https://www.aurafragancias.store' }, './img': { cldn: (url) => url }, './productArtwork': artwork, './catalogNotes': catalogNotes });
 const supabaseMap = load('../src/lib/supabaseMap.ts', {});
-function serverData(fetch) {
-  return load('../src/lib/serverData.ts', {
+const stock = loadTs('src/lib/stock.ts');
+/** `readLevels`: lo que devuelve la base al leer el stock; sin él, la web corre sin conexión directa a la base. */
+function serverData(fetch, readLevels) {
+  const cached = [];
+  const api = load('../src/lib/serverData.ts', {
+    'next/cache': { unstable_cache: (fn, key, options) => { cached.push(options); return fn; } },
+    './server/db': { getPool: () => ({}) },
+    './server/stockLevels': { stockByCode: async () => readLevels() },
+    './stock': stock,
     './catalogSeo': seo,
     './supabaseMap': supabaseMap,
     '../constants': { PERFUMES: [{ code: 'FALLBACK' }], DEFAULT_SETTINGS: {} },
   }, {
-    process: { env: { NEXT_PUBLIC_SUPABASE_URL: 'https://db.example.test', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'anon-key' } },
-    fetch,
+    process: { env: { NEXT_PUBLIC_SUPABASE_URL: 'https://db.example.test', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'anon-key', ...(readLevels ? { DATABASE_URL: 'postgres://prueba' } : {}) } },
+    fetch, console: { warn: () => undefined },
   });
+  return Object.assign({ cached }, api);
 }
 
 function row(code, gender) {
@@ -72,6 +81,16 @@ test('falls back to the bundled catalog when the request fails or the table is e
   assert.equal(failed.products[0].code, 'FALLBACK');
   const empty = serverData(async () => ({ ok: true, json: async () => [] }));
   assert.equal((await empty.getProducts()).source, 'local');
+});
+
+test('la tienda marca las presentaciones sin stock y, si no puede leerlo, sigue mostrando todo disponible', async () => {
+  const catalog = async () => ({ ok: true, json: async () => [row('CC001', 'Man'), row('DD001', 'Woman'), row('UU001', 'Unisex')] });
+  const soldOut = async (readLevels) => (await serverData(catalog, readLevels).getProducts()).products.map((p) => p.soldOut ? [...p.soldOut].join() : '-');
+  assert.deepEqual([...await soldOut(() => ({ CC001: 500, DD001: 17.7 }))], ['-', '30 ML,50 ML', '10 ML,30 ML,50 ML']);
+  assert.deepEqual([...await soldOut(() => null)], ['-', '-', '-'], 'todavía no se cargó stock');
+  assert.deepEqual([...await soldOut(() => { throw new Error('sin base'); })], ['-', '-', '-']);
+  assert.deepEqual([...await soldOut(undefined)], ['-', '-', '-']);
+  assert.deepEqual(JSON.parse(JSON.stringify(serverData(catalog, () => null).cached)), [{ revalidate: 120, tags: ['stock'] }]);
 });
 
 test('sitemap refreshes all genders and removes hidden or deleted products', async () => {

@@ -1,6 +1,10 @@
+import { unstable_cache } from 'next/cache';
 import { PERFUMES, DEFAULT_SETTINGS } from '../constants';
 import { Perfume, SiteSettings } from '../types';
 import { cleanCatalogProduct } from './catalogSeo';
+import { getPool } from './server/db';
+import { stockByCode } from './server/stockLevels';
+import { soldOutSizes, stockCode } from './stock';
 import { productFromRow, type Row } from './supabaseMap';
 
 const URL_BASE = process.env.SUPABASE_INTERNAL_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -14,8 +18,36 @@ function rest(path: string, init: RequestInit & { next?: { revalidate?: number; 
   });
 }
 
-/** Lee todos los productos visibles desde Supabase (PostgREST). Fallback: catálogo incluido. */
+// Lo que queda de cada código. Se refresca cada 2 min, y al instante cuando el panel guarda una venta o un conteo.
+const stockLevels = unstable_cache(() => stockByCode(getPool()), ['aura-stock'], { revalidate: 120, tags: ['stock'] });
+
+/**
+ * Marca las presentaciones sin stock. Si el stock no se puede leer, la tienda sigue vendiendo como siempre:
+ * el control definitivo es al confirmar el pedido.
+ */
+async function withStock(products: Perfume[]): Promise<Perfume[]> {
+  if (!process.env.DATABASE_URL) return products;
+  try {
+    const levels = await stockLevels();
+    if (!levels) return products;
+    return products.map((product) => {
+      const soldOut = soldOutSizes(levels[stockCode(product.code)] ?? null);
+      return soldOut.length ? { ...product, soldOut } : product;
+    });
+  } catch (error) {
+    console.warn('[Äura] No se pudo leer el stock para la tienda:', error instanceof Error ? error.message : error);
+    return products;
+  }
+}
+
+/** Catálogo con las presentaciones sin stock marcadas. */
 export async function getProducts(): Promise<{ products: Perfume[]; source: 'remote' | 'local' }> {
+  const { products, source } = await readProducts();
+  return { products: await withStock(products), source };
+}
+
+/** Lee todos los productos visibles desde Supabase (PostgREST). Fallback: catálogo incluido. */
+async function readProducts(): Promise<{ products: Perfume[]; source: 'remote' | 'local' }> {
   if (!URL_BASE || !KEY) return { products: PERFUMES.map(cleanCatalogProduct), source: 'local' };
   try {
     // PostgREST entrega hasta 1000 filas por consulta; el catálogo ronda las 100.

@@ -108,7 +108,10 @@ test('orígenes permitidos: www, apex y despliegues de Vercel; localhost solo fu
 
 test('la IP sale del proxy que corresponda, en ese orden', () => {
   const h = (o) => ({ get: (k) => o[k] ?? null });
-  assert.equal(capi.clientIp(h({ 'x-vercel-forwarded-for': '1.1.1.1, 9.9.9.9', 'cf-connecting-ip': '2.2.2.2', 'x-forwarded-for': '3.3.3.3' })), '1.1.1.1');
+  const all = { 'x-vercel-forwarded-for': '1.1.1.1, 9.9.9.9', 'cf-connecting-ip': '2.2.2.2', 'x-forwarded-for': '3.3.3.3' };
+  assert.equal(capi.clientIp(h(all), true), '1.1.1.1');
+  // Fuera de Vercel esa cabecera la escribe el visitante: cambiarla en cada pedido saltearía el límite.
+  assert.equal(capi.clientIp(h(all), false), '2.2.2.2');
   assert.equal(capi.clientIp(h({ 'cf-connecting-ip': '2.2.2.2', 'x-forwarded-for': '3.3.3.3' })), '2.2.2.2');
   assert.equal(capi.clientIp(h({ 'x-forwarded-for': '3.3.3.3, 4.4.4.4' })), '3.3.3.3');
   assert.equal(capi.clientIp(h({})), 'desconocida');

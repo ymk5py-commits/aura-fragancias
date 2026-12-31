@@ -12,8 +12,9 @@ const StickyBuyBar: React.FC<{
   anchor: React.RefObject<HTMLElement | null>;
   price: number;
   hint: string;
+  soldOut?: boolean;
   onClick: () => void;
-}> = ({ anchor, price, hint, onClick }) => {
+}> = ({ anchor, price, hint, soldOut = false, onClick }) => {
   const [show, setShow] = useState(false);
 
   useEffect(() => {
@@ -36,9 +37,9 @@ const StickyBuyBar: React.FC<{
           <p className="text-base font-bold text-zinc-900 leading-none tabular">Gs. {price.toLocaleString('es-PY')}</p>
           <p className="mt-1 truncate text-[11px] text-zinc-500">{hint}</p>
         </div>
-        <button type="button" onClick={onClick}
-          className="shrink-0 bg-aura-ink text-white px-6 py-3.5 rounded-sm text-[10px] font-bold tracking-[0.2em] uppercase flex items-center gap-2 hover:bg-aura-gold transition-colors active:scale-[0.98]">
-          <ShoppingBag size={15} /> Agregar
+        <button type="button" onClick={onClick} disabled={soldOut}
+          className="shrink-0 bg-aura-ink text-white px-6 py-3.5 rounded-sm text-[10px] font-bold tracking-[0.2em] uppercase flex items-center gap-2 hover:bg-aura-gold transition-colors active:scale-[0.98] disabled:bg-zinc-200 disabled:text-zinc-600">
+          {soldOut ? 'Sin stock' : <><ShoppingBag size={15} /> Agregar</>}
         </button>
       </div>
     </div>

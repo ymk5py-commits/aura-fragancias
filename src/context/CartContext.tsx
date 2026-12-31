@@ -5,6 +5,7 @@ import { CartItem, Perfume, GiftCardDetails } from '../types';
 import { GIFT_CARD_PRODUCT, isGiftCard, normalizeGiftCardDetails, validateGiftCardAmount } from '../lib/giftCards';
 import { useSettings } from './SettingsContext';
 import { useProducts } from './ProductsContext';
+import { isSoldOut } from '../lib/availability';
 import { trackEvent } from '../lib/pixel';
 import { newEventId } from '../lib/tracking';
 import { toItem, gaAddToCart } from '../lib/gtag';
@@ -98,6 +99,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const addToCart = (perfume: Perfume, size: string, quantity = 1) => {
+    if (isSoldOut(perfume, size)) { showNotification(`${perfume.name} ${size} no tiene stock por ahora.`); return; }
     const selectedPrice = prices.find((p) => p.size === size)?.price || 0;
     trackEvent('AddToCart', {
       content_name: perfume.name,

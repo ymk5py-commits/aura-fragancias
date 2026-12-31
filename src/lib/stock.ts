@@ -1,6 +1,6 @@
 import type { Perfume } from '../types';
 import type { CostRecipe } from './erp';
-import { paraguayDate, sizeMl, type Sale } from './sales';
+import { SALE_SIZES, paraguayDate, sizeMl, sortSizes, type Sale, type SaleSize } from './sales';
 
 /**
  * Stock de perfume preparado, en mililitros por código.
@@ -35,7 +35,7 @@ export interface StockRow {
   countedAt: string | null;
   value: number | null;
 }
-export type StockSale = Pick<Sale, 'date' | 'status' | 'items'> & { createdAt?: unknown };
+export type StockSale = Pick<Sale, 'id' | 'date' | 'status' | 'items'> & { createdAt?: unknown };
 
 export const stockCode = (code: string) => code.trim().toUpperCase();
 
@@ -58,7 +58,8 @@ export function liquidCostPerMl(recipe: Pick<CostRecipe, 'essencePercent' | 'fix
   return (recipe.essencePercent * recipe.essenceRate + recipe.fixativePercent * recipe.fixativeRate + alcoholPercent * recipe.alcoholRate) / 100;
 }
 
-const time = (value: unknown) => Date.parse(String(value ?? '')) || 0;
+/** Texto ISO (navegador) o Date (servidor). Un Date pasado a texto pierde los milisegundos, que separan un conteo de su corrección. */
+const time = (value: unknown) => (value instanceof Date ? value.getTime() : Date.parse(String(value ?? ''))) || 0;
 
 interface Base { at: number; day: string; ml: number; countedAt: string | null }
 
@@ -84,10 +85,11 @@ export function stockSince(moves: StockMove[]): string | null {
 
 /**
  * ¿La venta salió después de la base? Manda la fecha de la venta; en el mismo día, la hora en que se cargó.
+ * Si coinciden hasta el milisegundo, descuenta: ante la duda no se vende de más.
  * Un pedido web lleva la fecha en que se confirmó, así que sigue la misma regla.
  */
 function soldAfter(sale: StockSale, base: Base) {
-  return sale.date > base.day || (sale.date === base.day && time(sale.createdAt) > base.at);
+  return sale.date > base.day || (sale.date === base.day && time(sale.createdAt) >= base.at);
 }
 
 export function stockRows({ products, moves, sales, costPerMl }: {
@@ -129,6 +131,127 @@ export function stockTotals(rows: StockRow[]) {
     missing: rows.filter((row) => row.ml === null).length,
     negative: rows.filter((row) => (row.ml ?? 0) < 0).length,
   };
+}
+
+/** Mililitros que lleva una venta de cada código. Los testers no llevan; una venta anulada, tampoco. */
+function saleMl(sale: Pick<StockSale, 'status' | 'items'> | null) {
+  const need = new Map<string, number>();
+  if (!sale || sale.status === 'anulada') return need;
+  for (const item of sale.items) {
+    const code = stockCode(item.code);
+    const ml = item.quantity * sizeMl(item.size);
+    if (code && ml) need.set(code, (need.get(code) ?? 0) + ml);
+  }
+  return need;
+}
+
+export interface SaleStockLine {
+  code: string;
+  /** Mililitros que lleva la venta de este código. */
+  needed: number;
+  /** Lo que hay sin contar esta venta. Null: nunca se cargó. */
+  available: number | null;
+  /** Lo que queda con esta venta. */
+  after: number | null;
+  /** Falso si la venta es anterior al conteo: el conteo ya la incluye y no descuenta. */
+  deducts: boolean;
+  /** No alcanza: la venta no se puede guardar. */
+  short: boolean;
+}
+
+/**
+ * Qué le hace una venta al stock de cada código. La usan el formulario (para avisar) y el servidor (para impedirlo).
+ * No alcanza cuando el código quedaría en negativo por esta venta: cambiar el cliente o el cobro de una venta ya
+ * guardada, o bajarle la cantidad, se permite aunque el código esté en negativo.
+ * Un código sin conteo ni entradas no tiene stock.
+ */
+export function saleStock({ sale, previous, moves, sales }: {
+  sale: StockSale;
+  /** La misma venta como está guardada, o null si es nueva. */
+  previous: StockSale | null;
+  moves: StockMove[]; sales: StockSale[];
+}): SaleStockLine[] {
+  const need = saleMl(sale);
+  if (!need.size) return [];
+  const others = sales.filter((other) => other.id !== sale.id);
+  const levels = (list: StockSale[]) => new Map(stockRows({ products: [], moves, sales: list, costPerMl: 0 }).map((row) => [row.code, row.ml]));
+  // La hora de carga la pone la base: la de una venta nueva es ahora, posterior a cualquier conteo.
+  // Reactivar una anulada es sacarla otra vez del stock, así que también cuenta desde ahora.
+  const keepsTime = previous && previous.status !== 'anulada';
+  const next: StockSale = { ...sale, createdAt: keepsTime ? previous.createdAt : new Date(8.64e15) };
+  const without = levels(others);
+  const before = previous ? levels([...others, previous]) : without;
+  const after = levels([...others, next]);
+  const had = saleMl(previous);
+  return [...need].map(([code, needed]) => {
+    const available = without.get(code) ?? null;
+    if (available === null) return { code, needed, available, after: null, deducts: true, short: needed > (had.get(code) ?? 0) };
+    const left = after.get(code)!;
+    return { code, needed, available, after: left, deducts: left !== available, short: left < 0 && left < before.get(code)! };
+  });
+}
+
+const formatMl = (ml: number) => `${ml.toLocaleString('es-PY')} ml`;
+
+/** Por qué no alcanza un código, para mostrarlo tal cual. */
+export function shortReason({ code, available, needed }: Pick<SaleStockLine, 'code' | 'available' | 'needed'>) {
+  if (available === null) return `${code} no tiene stock cargado: revisá el código; si está bien, una administradora tiene que cargar su conteo en Stock.`;
+  if (available <= 0) return `${code} no tiene stock.`;
+  return `${code} no alcanza: quedan ${formatMl(available)} y la venta lleva ${formatMl(needed)}.`;
+}
+
+export function stockIssue(short: Pick<SaleStockLine, 'code' | 'available' | 'needed'>[]): string | null {
+  return short.length ? `No se puede vender sin stock. ${short.map(shortReason).join(' ')}` : null;
+}
+
+/** Frascos enteros de una presentación que salen de lo que queda de un código. */
+export function bottles(ml: number | null, size: SaleSize) {
+  const each = sizeMl(size);
+  return each ? Math.floor(Math.max(0, ml ?? 0) / each) : 0;
+}
+
+export interface SaleValue { size: SaleSize; price: number; units: number; value: number; /** Lo que sobra sin completar un frasco. */ leftMl: number }
+
+/** Cuánto se cobraría si todo el stock se envasara en una sola presentación, a su precio actual. Son alternativas: no se suman. */
+export function saleValues(rows: Pick<StockRow, 'ml'>[], prices: Record<SaleSize, number>): SaleValue[] {
+  return sortSizes(Object.keys(prices)).filter((size) => sizeMl(size) > 0 && prices[size] > 0).map((size) => {
+    const units = rows.reduce((sum, row) => sum + bottles(row.ml, size), 0);
+    const total = rows.reduce((sum, row) => sum + Math.max(0, row.ml ?? 0), 0);
+    return { size, price: prices[size], units, value: units * prices[size], leftMl: roundMl(total - units * sizeMl(size)) };
+  });
+}
+
+/** Presentaciones de la tienda que no entran en lo que queda de un código. */
+export function soldOutSizes(ml: number | null): SaleSize[] {
+  return SALE_SIZES.filter((size) => !bottles(ml, size));
+}
+
+export interface CartLine { code: string; size: SaleSize; quantity: number }
+
+/** Lo que manda el carrito para controlar el stock. Null si no tiene la forma esperada. */
+export function parseCartLines(input: unknown): CartLine[] | null {
+  const items = (input as { items?: unknown } | null)?.items;
+  if (!Array.isArray(items) || !items.length || items.length > 50) return null;
+  const lines: CartLine[] = [];
+  for (const item of items as Partial<CartLine>[]) {
+    const { code, size, quantity } = item ?? {};
+    if (typeof code !== 'string' || !code.trim() || code.length > 60) return null;
+    if (!(SALE_SIZES as readonly unknown[]).includes(size)) return null;
+    if (!Number.isSafeInteger(quantity) || quantity! < 1 || quantity! > 1000) return null;
+    lines.push({ code, size: size!, quantity: quantity! });
+  }
+  return lines;
+}
+
+/**
+ * Códigos del carrito que no alcanzan. `soldOut`: no entra ni la presentación más chica. Es público: no devuelve los
+ * mililitros, aunque quien pregunte muchas cantidades puede estimarlos.
+ */
+export function cartShort(lines: CartLine[], levels: Record<string, number> | null): { code: string; soldOut: boolean }[] {
+  if (!levels) return [];
+  return [...saleMl({ status: 'pagada', items: lines.map((line) => ({ ...line, name: '', unitPrice: 0, unitCost: null })) })]
+    .filter(([code, needed]) => needed > (levels[code] ?? 0))
+    .map(([code]) => ({ code, soldOut: soldOutSizes(levels[code] ?? null).length === SALE_SIZES.length }));
 }
 
 export function validateStockMove(move: StockMove): string | null {

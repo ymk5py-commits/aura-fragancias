@@ -1,6 +1,7 @@
 import { getVisibleProducts, getSettings } from '../../lib/serverData';
 import { SITE } from '../../lib/site';
 import { buildProductDescription } from '../../lib/productCopy';
+import { isSoldOut } from '../../lib/availability';
 
 // Feed único RSS 2.0 con namespace g: — sirve para Google Merchant Center
 // (Shopping/PMax) y para el catálogo de Meta a la vez.
@@ -47,7 +48,7 @@ export async function GET() {
       <description>${desc}</description>
       <link>${SITE}/producto/${esc(p.code)}?size=${s.key}</link>
       <g:image_link>${img}</g:image_link>
-      <g:availability>in_stock</g:availability>
+      <g:availability>${isSoldOut(p, `${s.key} ML`) ? 'out_of_stock' : 'in_stock'}</g:availability>
       <g:price>${s.price} PYG</g:price>
       <g:brand>Äura Fragancias</g:brand>
       <g:condition>new</g:condition>

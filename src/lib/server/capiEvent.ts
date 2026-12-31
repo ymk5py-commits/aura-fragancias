@@ -139,10 +139,13 @@ export function requestOriginAllowed(origin: string | null, secFetchSite: string
   return true;
 }
 
-/** IP del visitante según el proxy que haya delante (Vercel, Cloudflare o el servidor propio). */
-export function clientIp(headers: { get(name: string): string | null }): string {
+/**
+ * IP del visitante según el proxy que haya delante (Vercel, Cloudflare o el servidor propio).
+ * La cabecera de Vercel solo vale en Vercel: en otro lado la puede escribir cualquiera.
+ */
+export function clientIp(headers: { get(name: string): string | null }, onVercel = Boolean(process.env.VERCEL)): string {
   return (
-    headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim() ||
+    (onVercel && headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim()) ||
     headers.get('cf-connecting-ip')?.trim() ||
     headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
     'desconocida'

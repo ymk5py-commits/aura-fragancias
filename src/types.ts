@@ -20,6 +20,7 @@ export interface Perfume {
   visible?: boolean;    // false = oculto en la tienda (default: visible)
   salesScore?: number;  // unidades vendidas (ordena el Top Ventas)
   description?: string; // prosa única del producto (SEO + ficha); si falta, se genera desde los datos
+  soldOut?: string[];   // presentaciones sin stock; lo agrega el servidor al leer el catálogo (no es una columna)
 }
 
 export interface CartItem {

@@ -13,6 +13,7 @@ import { productArtworkUrl } from '../lib/productArtwork';
 import { productLink, sizeKey } from '../lib/catalogSeo';
 import { ShoppingBag, X, Eye, Plus, Minus, Truck, ArrowRight } from 'lucide-react';
 import { trackProductView } from '../lib/productEvents';
+import { isSoldOut, sizeInStock } from '../lib/availability';
 
 interface Props {
   perfume: Perfume;
@@ -25,7 +26,9 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
   const artworkUrl = productArtworkUrl(perfume);
   const { addToCart } = useCart();
   const [showDetails, setShowDetails] = useState(false);
-  const [selectedSize, setSelectedSize] = useState<string>(PRICES[1].size); // 30ML default
+  const [selectedSize, setSelectedSize] = useState<string>(() => sizeInStock(perfume, PRICES.map((p) => p.size), PRICES[1].size)); // 30 ml, o la más grande con stock
+  const soldOut = isSoldOut(perfume, selectedSize);
+  const allSoldOut = PRICES.every((p) => isSoldOut(perfume, p.size));
   const [quantity, setQuantity] = useState(1);
   const [copied, setCopied] = useState(false);
   const pathname = usePathname();
@@ -204,7 +207,9 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
             </div>
           )}
 
-          {rank === 1 ? (
+          {allSoldOut ? (
+            <div className="absolute left-3 top-3 z-20 border border-aura-ink/20 bg-white px-2.5 py-1.5 text-[10px] font-bold text-aura-ink">Sin stock</div>
+          ) : rank === 1 ? (
             <div className="absolute left-3 top-3 z-20 flex items-center gap-1 bg-aura-ink px-2.5 py-1.5 text-[9px] font-bold tracking-[0.08em] text-aura-ivory">
               Nº1 EN VENTAS
             </div>
@@ -236,9 +241,11 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
                 <button
                   key={p.size}
                   onClick={(e) => { e.stopPropagation(); setSelectedSize(p.size); }}
+                  disabled={isSoldOut(perfume, p.size)}
+                  aria-label={isSoldOut(perfume, p.size) ? `${p.size}, sin stock` : undefined}
                   aria-pressed={selectedSize === p.size}
                   className={`min-h-11 border-r border-aura-ink/10 px-1 text-[10px] font-bold transition-all last:border-r-0 ${
-                    selectedSize === p.size ? 'bg-aura-ink text-aura-ivory' : 'bg-transparent text-aura-ink/52'
+                    isSoldOut(perfume, p.size) ? 'text-aura-ink/45 line-through' : selectedSize === p.size ? 'bg-aura-ink text-aura-ivory' : 'bg-transparent text-aura-ink/52'
                   }`}
                 >
                   {p.size}
@@ -247,9 +254,10 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
             </div>
             <button
               onClick={(e) => { e.stopPropagation(); addToCart(perfume, selectedSize, 1); }}
-              className="flex min-h-11 items-center justify-center gap-1.5 bg-aura-ink py-2.5 text-[10px] font-bold uppercase tracking-[0.1em] text-aura-ivory transition-colors active:bg-aura-cognac"
+              disabled={soldOut}
+              className="flex min-h-11 items-center justify-center gap-1.5 bg-aura-ink py-2.5 text-[10px] font-bold uppercase tracking-[0.1em] text-aura-ivory transition-colors active:bg-aura-cognac disabled:bg-aura-sand disabled:text-aura-ink/70"
             >
-              <ShoppingBag size={11} /> Agregar
+              {soldOut ? 'Sin stock' : <><ShoppingBag size={11} /> Agregar</>}
             </button>
           </div>
         </div>
@@ -344,13 +352,15 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
                       <button
                         key={p.size}
                         onClick={() => setSelectedSize(p.size)}
+                        disabled={isSoldOut(perfume, p.size)}
+                        aria-pressed={selectedSize === p.size}
                         className={`py-4 px-2 border transition-all duration-300 ${
-                          selectedSize === p.size ? 'border-aura-ink bg-aura-ink text-white shadow-lg' : 'border-zinc-200 text-zinc-600 hover:border-zinc-400'
+                          isSoldOut(perfume, p.size) ? 'cursor-not-allowed border-dashed border-zinc-300 text-zinc-500' : selectedSize === p.size ? 'border-aura-ink bg-aura-ink text-white shadow-lg' : 'border-zinc-200 text-zinc-600 hover:border-zinc-400'
                         }`}
                       >
                         <span className="text-[10px] font-bold tracking-[0.1em] uppercase mb-1 block">{p.size}</span>
                         <span className={`text-[12px] font-luxury font-semibold tabular ${selectedSize === p.size ? 'text-aura-gold' : 'text-zinc-700'}`}>
-                          Gs. {p.price.toLocaleString('es-PY')}
+                          {isSoldOut(perfume, p.size) ? 'Sin stock' : `Gs. ${p.price.toLocaleString('es-PY')}`}
                         </span>
                       </button>
                     ))}
@@ -397,9 +407,10 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
                 </div>
                 <button
                   onClick={handleAddToCartClick}
-                  className="w-full bg-aura-ink text-white py-5 text-[11px] font-bold tracking-[0.3em] uppercase flex items-center justify-center gap-3 hover:bg-aura-gold transition-all duration-300 active:scale-[0.98] shadow-xl"
+                  disabled={soldOut}
+                  className="w-full bg-aura-ink text-white py-5 text-[11px] font-bold tracking-[0.3em] uppercase flex items-center justify-center gap-3 hover:bg-aura-gold transition-all duration-300 active:scale-[0.98] shadow-xl disabled:cursor-not-allowed disabled:bg-aura-sand disabled:text-aura-ink/70 disabled:shadow-none"
                 >
-                  <ShoppingBag size={17} /> Agregar al Carrito
+                  {soldOut ? 'Sin stock por ahora' : <><ShoppingBag size={17} /> Agregar al Carrito</>}
                 </button>
               </div>
             </div>

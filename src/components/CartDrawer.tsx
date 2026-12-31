@@ -8,6 +8,7 @@ import { useCart } from '../context/CartContext';
 import { isGiftCard } from '../lib/giftCards';
 import smartImageLoader from '../lib/imageLoader';
 import { productArtworkUrl } from '../lib/productArtwork';
+import { inspirationLabel } from '../lib/productCodes';
 
 const FREE_SHIPPING = 300000;
 
@@ -38,8 +39,8 @@ const CartDrawer: React.FC = () => {
 
       {/* Panel */}
       <aside
-        className={`fixed top-0 right-0 z-[195] h-full w-full max-w-md bg-white flex flex-col shadow-2xl transition-transform duration-400 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-          isDrawerOpen ? 'translate-x-0' : 'translate-x-full'
+        className={`fixed top-0 right-0 z-[195] h-full w-full max-w-md bg-white flex flex-col transition-transform duration-400 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          isDrawerOpen ? 'translate-x-0 shadow-2xl' : 'translate-x-full'
         }`}
         role="dialog"
         aria-label="Tu carrito"
@@ -98,7 +99,7 @@ const CartDrawer: React.FC = () => {
                   </div>
                   <div className="flex-grow min-w-0">
                     <span className="text-[8px] font-bold text-aura-gold-deep uppercase tracking-[0.2em] block">
-                      {isGiftCard(item) ? 'Un regalo para elegir' : `Inspiración ${item.perfume.inspiration}`}
+                      {isGiftCard(item) ? 'Un regalo para elegir' : inspirationLabel(item.perfume)}
                     </span>
                     <h3 className="text-[12px] font-semibold text-aura-ink uppercase tracking-[0.05em] leading-tight line-clamp-2 mb-1">
                       {item.perfume.name}

@@ -99,7 +99,7 @@ export const ProductReviews: React.FC<{ productId: string; productName: string; 
     <section id="resenas" aria-labelledby="resenas-titulo" className="mt-20 sm:mt-28 border-t border-zinc-100 pt-14">
       <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
         <div>
-          <h2 id="resenas-titulo" className="text-2xl sm:text-3xl font-luxury text-zinc-900">Reseñas</h2>
+          <h2 id="resenas-titulo" className="font-luxury text-3xl font-semibold tracking-[-0.045em] text-aura-ink sm:text-5xl">Reseñas</h2>
           {count > 0 ? (
             <p className="mt-2 flex items-center gap-2 text-sm text-zinc-600">
               <Stars value={average} size={18} />

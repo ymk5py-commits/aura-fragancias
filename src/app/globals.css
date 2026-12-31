@@ -250,5 +250,24 @@ p { text-wrap: pretty; }
   button, [role="button"], nav a { -webkit-user-select: none; user-select: none; }
 }
 
+/* Botones flotantes. El asistente (aura-agente) trae sus estilos puestos por script: acá se alinea con WhatsApp,
+   que va encima, y queda por debajo del carrito, el pago y los avisos. */
+#aura-widget { right: 1.25rem !important; bottom: calc(1.25rem + env(safe-area-inset-bottom)) !important; z-index: 121 !important; }
+#aura-widget > [role="dialog"] { max-height: calc(100dvh - 7.5rem - env(safe-area-inset-bottom)) !important; }
+#aura-widget > button { background: var(--color-aura-wine) !important; }
+html:has(#aura-widget) [data-whatsapp] { translate: 0 -4.25rem; }
+@media (min-width: 640px) {
+  #aura-widget { right: 1.5rem !important; bottom: 1.5rem !important; }
+}
+/* Con la barra de compra a la vista, los dos suben para no tapar «Agregar». */
+@media (max-width: 1023.98px) {
+  html:has([data-barra-compra="visible"]) [data-whatsapp],
+  html:has([data-barra-compra="visible"]) #aura-widget:not(:has([aria-expanded="true"])) { translate: 0 -4.75rem; }
+  html:has([data-barra-compra="visible"]):has(#aura-widget) [data-whatsapp] { translate: 0 -9rem; }
+}
+
+/* Un aviso por vez: las cookies esperan a que se cierre el regalo de bienvenida. */
+html:has([data-bienvenida]) [data-cookies] { display: none; }
+
 /* Margen inferior para lo que queda fijo abajo (barra de inicio del iPhone, gestos de Android). */
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }

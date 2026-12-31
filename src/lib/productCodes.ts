@@ -20,5 +20,15 @@ export function nextProductCode(gender: Gender, existingCodes: readonly string[]
   return `${prefix}${String(max + 1).padStart(3, '0')}`;
 }
 
-/** La imagen automática se guarda como la URL del compositor; las fotos propias, no. */
-export const isAutoImage = (url?: string): boolean => !url || url.startsWith('/api/perfume-art/');
+/** Imagen que pone la tienda sola (foto realista del catálogo o imagen compuesta), a diferencia de una foto propia subida desde el panel. */
+export const isAutoImage = (url?: string): boolean => !url || /^\/(api\/perfume-art|products\/fotos-v\d+)\//.test(url);
+
+type Named = { name: string; code: string; inspiration?: string };
+
+/** Línea sobre el nombre del perfume. Sin inspiración cargada dice qué es, en vez de dejar «Inspiración» suelta. */
+export const inspirationLabel = ({ inspiration }: Pick<Named, 'inspiration'>): string =>
+  inspiration?.trim() ? `Inspiración ${inspiration.trim()}` : 'Extrait de Parfum';
+
+/** Texto alternativo de la foto del perfume. */
+export const photoAlt = ({ name, code, inspiration }: Named): string =>
+  inspiration?.trim() ? `${name} — inspiración ${inspiration.trim()}` : `${name} — Äura ${code}`;

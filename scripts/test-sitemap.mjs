@@ -24,7 +24,7 @@ function load(file, imports, globals = {}) {
 }
 
 const catalogNotes = load('../src/lib/catalogNotes.ts', {});
-const artwork = load('../src/lib/productArtwork.ts', { './catalogNotes': catalogNotes });
+const artwork = load('../src/lib/productArtwork.ts', { './catalogNotes': catalogNotes, './productPhotos': { PRODUCT_PHOTOS: {} } });
 const seo = load('../src/lib/catalogSeo.ts', { './site': { SITE: 'https://www.aurafragancias.store' }, './img': { cldn: (url) => url }, './productArtwork': artwork, './catalogNotes': catalogNotes });
 const supabaseMap = load('../src/lib/supabaseMap.ts', {});
 const stock = loadTs('src/lib/stock.ts');

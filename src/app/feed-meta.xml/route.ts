@@ -2,6 +2,7 @@ import { getVisibleProducts, getSettings } from '../../lib/serverData';
 import { SITE } from '../../lib/site';
 import { buildProductDescription } from '../../lib/productCopy';
 import { productArtworkUrl } from '../../lib/productArtwork';
+import { inspirationLabel } from '../../lib/productCodes';
 import { isSoldOut } from '../../lib/availability';
 import { GIFT_CARD_CODE, GIFT_CARD_IMAGE, GIFT_CARD_MIN, GIFT_CARD_DAYS } from '../../lib/giftCards';
 
@@ -45,7 +46,7 @@ export async function GET() {
     <item>
       <g:id>${esc(p.code)}</g:id>
       <g:item_group_id>${esc(p.code)}</g:item_group_id>
-      <title>${esc(p.name)} — Inspiración ${esc(p.inspiration)}</title>
+      <title>${esc(p.name)} — ${esc(inspirationLabel(p))}</title>
       <description>${desc}</description>
       <link>${SITE}/producto/${esc(p.code)}?size=10</link>
       <g:image_link>${img}</g:image_link>
@@ -58,7 +59,7 @@ export async function GET() {
       <g:gender>${metaGender(p.gender)}</g:gender>
       <g:age_group>adult</g:age_group>
       <g:google_product_category>2915</g:google_product_category>
-      <g:product_type>Perfumes &gt; ${cat} &gt; Inspiración ${esc(p.inspiration)}</g:product_type>
+      <g:product_type>Perfumes &gt; ${cat} &gt; ${esc(inspirationLabel(p))}</g:product_type>
       <g:custom_label_0>${cat}</g:custom_label_0>
       <g:custom_label_1>desde 10 ml · 30 ml ${settings.price30} · 50 ml ${settings.price50}</g:custom_label_1>
     </item>`;

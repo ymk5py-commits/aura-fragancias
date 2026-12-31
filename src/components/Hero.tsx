@@ -4,10 +4,10 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
-import { BANNER_IMAGE } from '../constants';
+import { BANNER_IMAGE, BANNER_MEN, BANNER_UNISEX, BANNER_WOMEN } from '../constants';
 import { useSettings } from '../context/SettingsContext';
 import smartImageLoader from '../lib/imageLoader';
-import { GIFT_CARD_IMAGE } from '../lib/giftCards';
+import Film from './Film';
 
 interface HeroProps {
   title?: string;
@@ -15,6 +15,15 @@ interface HeroProps {
   image?: string;
   showCatalogButton?: boolean;
 }
+
+// Tomas propias para las portadas que nadie cambió desde el panel. Una imagen elegida en Configuración siempre manda.
+const DEFAULT_FILMS: Record<string, { name: string; alt: string; position: string }> = {
+  [BANNER_IMAGE]: { name: 'portada', alt: 'Primer plano de un frasco Äura con luz natural', position: '50% 40%' },
+  '/banners/hero.jpg': { name: 'portada', alt: 'Primer plano de un frasco Äura con luz natural', position: '50% 40%' },
+  [BANNER_MEN]: { name: 'hombres', alt: 'Frasco Äura CC148 junto a una ventana con gotas de lluvia', position: '50% 76%' },
+  [BANNER_WOMEN]: { name: 'mujeres', alt: 'Frasco Äura DD219 sobre una mesa de noche, con la ciudad detrás', position: '50% 72%' },
+  [BANNER_UNISEX]: { name: 'unisex', alt: 'Frasco Äura UU051 sobre mármol, con el sol de la mañana', position: '50% 72%' },
+};
 
 export default function Hero({
   title = 'ÄURA',
@@ -25,12 +34,56 @@ export default function Hero({
   const { settings } = useSettings();
   const reducedMotion = useReducedMotion();
   const isHome = showCatalogButton;
-  const featuredBottle = image === '/editorial/hero-cc180.webp';
+  const film = DEFAULT_FILMS[image];
   const heroCopy = subtitle === 'El lujo al alcance de todos.'
     ? 'Inspiraciones olfativas con 30% de concentración, creadas para acompañarte mucho después del primer encuentro.'
     : subtitle;
   const reveal = reducedMotion ? false : { opacity: 0, y: 26 };
   const transition = { duration: 0.85, ease: [0.16, 1, 0.3, 1] as [number, number, number, number] };
+
+  if (film) return (
+    <section className="overflow-hidden bg-aura-ivory pt-[104px] text-aura-ink lg:pt-[98px]">
+      <div className={`grid lg:grid-cols-[minmax(0,46fr)_minmax(0,54fr)] ${isHome ? 'lg:min-h-[min(calc(100svh-98px),52rem)]' : 'lg:min-h-[34rem]'}`}>
+        <div className={`relative order-1 lg:order-2 lg:h-auto ${isHome ? 'h-[46svh] min-h-[300px]' : 'h-[38svh] min-h-[260px]'}`}>
+          <Film name={film.name} alt={film.alt} position={film.position} priority sizes="(min-width: 1024px) 54vw, 100vw" className="absolute inset-0" controlClassName="bottom-3 left-3 sm:bottom-4 sm:left-4" />
+        </div>
+        <motion.div initial={reveal} animate={{ opacity: 1, y: 0 }} transition={transition} className="order-2 flex flex-col justify-center px-4 pb-10 pt-8 sm:px-8 sm:py-14 lg:order-1 lg:py-16 lg:pl-[max(1rem,calc((100vw-88rem)/2))] lg:pr-14 xl:pr-20">
+          {isHome ? (
+            <>
+              <h1 className="max-w-[11ch] font-luxury text-[clamp(2.9rem,6.3vw,6.1rem)] font-semibold leading-[0.9] tracking-[-0.06em] text-aura-wine">
+                Una presencia que permanece.
+              </h1>
+              <p className="mt-5 max-w-[42ch] text-base leading-relaxed text-aura-ink/75 lg:mt-7">{heroCopy}</p>
+              <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-3 lg:mt-9">
+                <Link href="/#top-ventas" className="inline-flex min-h-12 items-center gap-3 bg-aura-wine px-6 text-sm font-semibold text-white transition-colors hover:bg-aura-ink">
+                  Descubrir fragancias <ArrowDownRight size={17} aria-hidden="true" />
+                </Link>
+                <a href={`https://wa.me/${settings.whatsappNumber}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-12 items-center gap-2 text-sm font-semibold text-aura-ink underline decoration-aura-ink/30 underline-offset-4 transition-colors hover:text-aura-wine">
+                  Que me asesoren por WhatsApp
+                </a>
+              </div>
+              <dl className="mt-9 grid max-w-[34rem] grid-cols-3 gap-4 border-t border-aura-ink/15 pt-5 lg:mt-12">
+                {[['30 %', 'de esencia'], ['21 días', 'de maceración'], ['Todo el país', 'con envío']].map(([value, label]) => (
+                  <div key={label} className="flex flex-col">
+                    <dt className="order-2 mt-0.5 text-xs text-aura-ink/70 sm:text-sm">{label}</dt>
+                    <dd className="font-luxury text-base font-semibold tracking-[-0.03em] sm:text-xl">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          ) : (
+            <>
+              <h1 className="font-luxury text-[clamp(3.6rem,8.6vw,8rem)] font-semibold leading-[0.86] tracking-[-0.065em] text-aura-wine">{title}</h1>
+              <p className="mt-5 max-w-[30ch] font-luxury text-xl leading-snug text-aura-ink/80 sm:text-2xl">{subtitle}</p>
+              <Link href={`#${title.toLowerCase()}`} className="mt-7 inline-flex min-h-12 items-center gap-3 self-start bg-aura-wine px-6 text-sm font-semibold text-white transition-colors hover:bg-aura-ink">
+                Explorar fragancias <ArrowDownRight size={17} aria-hidden="true" />
+              </Link>
+            </>
+          )}
+        </motion.div>
+      </div>
+    </section>
+  );
 
   if (!isHome) {
     return (
@@ -62,31 +115,6 @@ export default function Hero({
       </section>
     );
   }
-
-  if (['/editorial/hero-cc180.webp', '/banners/hero.jpg', GIFT_CARD_IMAGE].includes(image)) return (
-    <section className="overflow-hidden bg-aura-ivory pt-[104px] text-aura-wine lg:pt-[98px]" aria-label="Gift Card Äura">
-      <div className="section-shell relative grid items-center gap-0 pb-8 pt-4 sm:py-8 lg:min-h-[660px] lg:grid-cols-[44%_56%] lg:py-10">
-        <motion.div initial={reveal} animate={{ opacity: 1, y: 0 }} transition={transition} className="relative mx-auto h-[260px] w-full max-w-[390px] sm:aspect-[4/5] sm:h-auto sm:max-w-[440px] lg:max-w-none">
-          <Image src={GIFT_CARD_IMAGE} alt="Gift Card Äura: tarjeta marfil con el logo oficial y cinta bordó" fill priority fetchPriority="high" sizes="(min-width:1024px) 42vw, (min-width:640px) 440px, 88vw" loader={smartImageLoader} className="object-contain" />
-        </motion.div>
-        <div className="relative isolate pb-2 lg:py-14">
-          <span aria-hidden="true" className="pointer-events-none absolute -top-10 left-0 -z-10 whitespace-nowrap font-luxury text-[clamp(5.5rem,12vw,12rem)] font-semibold leading-none tracking-[-0.07em] text-aura-wine/[0.06] lg:-top-8">REGALÁ</span>
-          <motion.div initial={reveal} animate={{ opacity: 1, y: 0 }} transition={transition} className="relative bg-aura-sand/90 px-5 py-7 sm:px-9 sm:py-10 lg:px-12 lg:py-12">
-            <p className="mb-4 text-[10px] font-semibold uppercase tracking-[0.24em]">Gift Card Äura / Un regalo para elegir</p>
-            <h1 className="font-luxury text-[clamp(2.7rem,5.3vw,5.6rem)] font-semibold uppercase leading-[0.94] tracking-[-0.055em]">Regalá<br />la libertad<br />de elegir.</h1>
-            <p className="mt-5 max-w-[35ch] text-sm leading-relaxed text-aura-ink/75 sm:text-base">Vos elegís el monto. Esa persona, su próxima fragancia.</p>
-            <p className="mt-4 text-xs font-semibold">Desde Gs. 100.000 · Vigencia: 60 días</p>
-            <p className="mt-1 text-[11px] text-aura-ink/60">Desde la confirmación del pago. Entrega digital.</p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <Link href="/gift-card" className="group inline-flex min-h-12 items-center justify-center gap-3 bg-aura-wine px-5 text-[10px] font-bold uppercase tracking-[0.15em] text-white transition-colors hover:bg-aura-ink">Crear mi Gift Card <ArrowUpRight size={16} /></Link>
-              <Link href="/#top-ventas" className="inline-flex min-h-12 items-center gap-2 px-1 text-[10px] font-bold uppercase tracking-[0.13em] underline underline-offset-4">Explorar perfumes <ArrowDownRight size={15} /></Link>
-            </div>
-          </motion.div>
-          <span aria-hidden="true" className="pointer-events-none absolute -bottom-11 left-0 -z-10 whitespace-nowrap font-luxury text-[clamp(5.5rem,12vw,12rem)] font-semibold leading-none tracking-[-0.07em] text-aura-wine/[0.06]">REGALÁ</span>
-        </div>
-      </div>
-    </section>
-  );
 
   return (
     <section className="overflow-hidden bg-aura-wine pt-[104px] text-aura-ivory lg:pt-[98px]">
@@ -138,20 +166,13 @@ export default function Hero({
             animate={{ scale: 1, opacity: 1 }}
             transition={{ duration: 1.5, ease: [0.16, 1, 0.3, 1] }}
           >
-            <Image src={featuredBottle ? '/editorial/hero-cc180-wide.webp' : image} alt={featuredBottle ? 'Äura CC180 sobre piedra clara en una escena editorial' : 'Frasco de perfume en una escena de alta perfumería Äura'} fill priority fetchPriority="high" sizes="(min-width: 1024px) 1px, 100vw" loader={smartImageLoader} className="object-cover lg:hidden" />
+            <Image src={image} alt="Frasco de perfume en una escena de alta perfumería Äura" fill priority fetchPriority="high" sizes="(min-width: 1024px) 1px, 100vw" loader={smartImageLoader} className="object-cover lg:hidden" />
             <Image src={image} alt="" aria-hidden="true" fill priority fetchPriority="high" sizes="(min-width: 1024px) 52vw, 1px" loader={smartImageLoader} className="hidden object-cover object-[50%_35%] lg:block" />
           </motion.div>
           <div className="absolute inset-0 bg-gradient-to-t from-aura-ink/35 via-transparent to-aura-ink/5" aria-hidden="true" />
-          {featuredBottle ? (
-            <Link href="/producto/CC180" className="absolute bottom-5 left-5 border-l border-white/70 pl-3 text-[9px] font-bold uppercase tracking-[0.2em] text-white transition-colors hover:text-aura-gold-soft sm:left-8 lg:bottom-9 lg:left-9">
-              CC180 / Conocer la fragancia ↗
-            </Link>
-          ) : (
-            <div className="absolute bottom-5 left-5 border-l border-white/70 pl-3 text-[9px] font-bold uppercase tracking-[0.2em] text-white sm:left-8 lg:bottom-9 lg:left-9">
-              Una forma de estar presente
-            </div>
-          )}
-          <span className="absolute right-5 top-5 text-[9px] font-bold tracking-[0.2em] text-white/80 sm:right-8 sm:top-8">01 / ÄURA</span>
+          <div className="absolute bottom-5 left-5 border-l border-white/70 pl-3 text-[9px] font-bold uppercase tracking-[0.2em] text-white sm:left-8 lg:bottom-9 lg:left-9">
+            Una forma de estar presente
+          </div>
         </div>
       </div>
     </section>

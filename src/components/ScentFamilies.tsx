@@ -1,104 +1,79 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Citrus, Flower2, TreePine, Flame, Leaf, Candy, type LucideIcon } from 'lucide-react';
+import Image from 'next/image';
+import smartImageLoader from '../lib/imageLoader';
+import { noteScene } from '../lib/noteScenes';
+import Reveal from './Reveal';
 
-interface Family {
-  name: string;
-  icon: LucideIcon;
-  desc: string;
-  notes: string[];
-  tint: string; // rgb para el degradado
-}
+const FAMILIES = [
+  { name: 'Cítrica', desc: 'Frescura luminosa que despierta los sentidos al instante.', notes: ['Bergamota', 'Limón', 'Pomelo', 'Mandarina'] },
+  { name: 'Floral', desc: 'Elegancia romántica, el corazón femenino de la perfumería.', notes: ['Rosa', 'Jazmín', 'Peonía', 'Flor de azahar'] },
+  { name: 'Amaderada', desc: 'Calidez profunda y envolvente que perdura en la piel.', notes: ['Sándalo', 'Cedro', 'Vetiver', 'Pachulí'] },
+  { name: 'Oriental', desc: 'Sensualidad cálida y misteriosa para la noche.', notes: ['Vainilla', 'Ámbar', 'Incienso', 'Haba tonka'] },
+  { name: 'Aromática', desc: 'Carácter fresco y sofisticado, frescura con temple.', notes: ['Lavanda', 'Salvia', 'Menta', 'Romero'] },
+  { name: 'Gourmand', desc: 'Dulzura golosa e irresistible, una adicción elegante.', notes: ['Caramelo', 'Cacao', 'Praliné', 'Coco'] },
+].map((family) => ({ ...family, scenes: family.notes.map(noteScene) }));
 
-const FAMILIES: Family[] = [
-  { name: 'Cítrica', icon: Citrus, desc: 'Frescura luminosa que despierta los sentidos al instante.', notes: ['Bergamota', 'Limón', 'Pomelo', 'Mandarina'], tint: '197,164,89' },
-  { name: 'Floral', icon: Flower2, desc: 'Elegancia romántica, el corazón femenino de la perfumería.', notes: ['Rosa', 'Jazmín', 'Peonía', 'Flor de Azahar'], tint: '212,160,170' },
-  { name: 'Amaderada', icon: TreePine, desc: 'Calidez profunda y envolvente que perdura en la piel.', notes: ['Sándalo', 'Cedro', 'Vetiver', 'Pachulí'], tint: '160,128,86' },
-  { name: 'Oriental', icon: Flame, desc: 'Sensualidad cálida y misteriosa para la noche.', notes: ['Vainilla', 'Ámbar', 'Incienso', 'Haba Tonka'], tint: '197,140,72' },
-  { name: 'Aromática', icon: Leaf, desc: 'Carácter fresco y sofisticado, frescura con temple.', notes: ['Lavanda', 'Salvia', 'Menta', 'Romero'], tint: '120,150,120' },
-  { name: 'Gourmand', icon: Candy, desc: 'Dulzura golosa e irresistible, una adicción elegante.', notes: ['Caramelo', 'Cacao', 'Tófe', 'Coco'], tint: '190,150,110' },
-];
-
+/** Cuatro ingredientes por familia. Al cambiar, cada foto sube como una cortina, una detrás de otra. */
 const ScentFamilies: React.FC = () => {
-  const [active, setActive] = useState(0);
+  const [{ active, previous }, setView] = useState({ active: 0, previous: 0 });
+  const show = (index: number) => setView((view) => (view.active === index ? view : { active: index, previous: view.active }));
 
   return (
-    <section className="relative overflow-hidden bg-aura-ink py-20 sm:py-32">
-      {/* tint de fondo según familia activa */}
-      <div
-        className="pointer-events-none absolute inset-0 transition-opacity duration-700"
-        style={{ background: `radial-gradient(80% 60% at 75% 40%, rgba(${FAMILIES[active].tint},0.16), transparent 70%)` }}
-        aria-hidden
-      />
+    <section aria-labelledby="familias" className="bg-aura-ink py-16 text-aura-ivory sm:py-28">
+      <div className="section-shell">
+        <Reveal className="mb-9 grid gap-5 sm:mb-14 md:grid-cols-[1.2fr_0.8fr] md:items-end">
+          <h2 id="familias" className="font-luxury text-[clamp(2.6rem,6.4vw,6rem)] font-semibold leading-[0.92] tracking-[-0.055em] text-white">Encontrá tu familia olfativa.</h2>
+          <p className="max-w-[43ch] text-sm leading-relaxed text-white/75 sm:text-base md:justify-self-end">Cada familia cuenta una intención distinta. Explorá sus notas y reconocé cuál se parece más a vos.</p>
+        </Reveal>
 
-      <div className="relative section-shell">
-        <div className="mb-12 grid gap-6 sm:mb-16 md:grid-cols-[1fr_auto] md:items-end">
-          <div>
-            <span className="eyebrow !text-aura-gold mb-5">El universo Äura</span>
-            <h2 className="font-luxury text-[clamp(2.8rem,7vw,6rem)] font-semibold leading-[0.9] tracking-[-0.055em] text-white">Encontrá tu familia olfativa.</h2>
-          </div>
-          <p className="max-w-sm text-sm leading-relaxed text-white/50">Cada familia cuenta una intención distinta. Explorá sus notas y reconocé cuál se parece más a vos.</p>
-        </div>
-
-        <div className="grid lg:grid-cols-2 gap-8 lg:gap-16 items-center">
-          {/* Lista */}
-          <ul className="flex flex-col">
-            {FAMILIES.map((f, i) => {
-              const Icon = f.icon;
-              const isActive = i === active;
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
+          <div role="group" aria-label="Familias olfativas" className="order-2 grid grid-cols-2 content-start gap-x-5 lg:order-1 lg:grid-cols-1">
+            {FAMILIES.map((family, index) => {
+              const selected = index === active;
               return (
-                <li key={f.name}>
-                  <button
-                    onMouseEnter={() => setActive(i)}
-                    onFocus={() => setActive(i)}
-                    onClick={() => setActive(i)}
-                    aria-expanded={isActive}
-                    className="w-full text-left group flex items-center gap-4 sm:gap-5 py-4 sm:py-5 border-b border-white/10 transition-colors"
-                  >
-                    <span className={`flex h-10 w-10 shrink-0 items-center justify-center border transition-all duration-500 sm:h-12 sm:w-12 ${isActive ? 'border-aura-gold bg-aura-gold/10 text-aura-gold' : 'border-white/15 text-white/40'}`}>
-                      <Icon size={20} strokeWidth={1.5} />
-                    </span>
-                    <span className="flex-1 min-w-0">
-                      <span className={`block font-luxury font-semibold leading-none tracking-[-0.035em] transition-colors duration-300 ${isActive ? 'text-white' : 'text-white/42 group-hover:text-white/70'} text-2xl sm:text-4xl`}>
-                        {f.name}
-                      </span>
-                      {/* Detalle inline (solo móvil) */}
-                      <span className={`lg:hidden block overflow-hidden transition-all duration-500 ${isActive ? 'max-h-40 mt-3 opacity-100' : 'max-h-0 opacity-0'}`}>
-                        <span className="block text-white/55 text-sm leading-relaxed mb-3">{f.desc}</span>
-                        <span className="flex flex-wrap gap-1.5">
-                          {f.notes.map((n) => (
-                            <span key={n} className="text-[9px] font-semibold uppercase tracking-[0.12em] text-white/70 border border-white/15 px-2.5 py-1">{n}</span>
-                          ))}
-                        </span>
-                      </span>
-                    </span>
-                    <span className={`hidden lg:block h-px transition-all duration-500 ${isActive ? 'w-10 bg-aura-gold' : 'w-0 bg-transparent'}`} />
-                  </button>
-                </li>
+                <button
+                  key={family.name}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => show(index)}
+                  onMouseEnter={() => show(index)}
+                  onFocus={() => show(index)}
+                  className="group relative min-h-14 border-b border-white/15 py-3 text-left lg:py-5"
+                >
+                  <span className={`block font-luxury text-xl font-semibold leading-none tracking-[-0.035em] transition-colors duration-300 sm:text-2xl lg:text-4xl ${selected ? 'text-white' : 'text-white/60 group-hover:text-white'}`}>{family.name}</span>
+                  <span aria-hidden="true" className={`absolute inset-x-0 -bottom-px h-0.5 origin-left bg-aura-gold-soft transition-transform duration-500 ${selected ? 'scale-x-100' : 'scale-x-0'}`} />
+                </button>
               );
             })}
-          </ul>
+          </div>
 
-          {/* Preview (desktop) */}
-          <div className="hidden lg:block relative">
-            <div className="relative border border-white/10 p-12 min-h-[360px] flex flex-col justify-center overflow-hidden">
-              <div
-                className="pointer-events-none absolute inset-0 transition-opacity duration-700"
-                style={{ background: `radial-gradient(100% 100% at 0% 0%, rgba(${FAMILIES[active].tint},0.18), transparent 60%)` }}
-                aria-hidden
-              />
-              <div key={active} className="relative animate-fade-in">
-                {React.createElement(FAMILIES[active].icon, { size: 32, strokeWidth: 1.25, className: 'text-aura-gold mb-6' })}
-                <h3 className="text-5xl font-luxury text-white mb-4">{FAMILIES[active].name}</h3>
-                <p className="text-white/60 text-lg font-light leading-relaxed mb-8 max-w-md">{FAMILIES[active].desc}</p>
-                <div className="flex flex-wrap gap-2">
-                  {FAMILIES[active].notes.map((n) => (
-                    <span key={n} className="text-[10px] font-semibold uppercase tracking-[0.15em] text-white/75 border border-white/20 px-3.5 py-1.5">{n}</span>
-                  ))}
-                </div>
-              </div>
-            </div>
+          <div aria-live="polite" className="order-1 lg:order-2">
+            <p className="mb-5 min-h-[3em] max-w-[40ch] font-luxury text-lg leading-snug text-white/85 sm:text-2xl">{FAMILIES[active].desc}</p>
+            <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+              {FAMILIES[active].scenes.map((scene, slot) => (
+                <li key={slot}>
+                  <div className="relative aspect-[4/5] overflow-hidden bg-aura-charcoal sm:aspect-[3/5]">
+                    {FAMILIES.map((family, index) => {
+                      const src = family.scenes[slot].image;
+                      const on = index === active;
+                      const under = index === previous;
+                      const delay = { transitionDelay: on ? `${slot * 80}ms` : '0ms' };
+                      const move = on ? 'transition-transform duration-[900ms] ease-[cubic-bezier(0.76,0,0.24,1)]' : '';
+                      return src && (
+                        <div key={family.name} aria-hidden="true" style={delay} className={`absolute inset-0 overflow-hidden ${move} ${on ? 'z-20 translate-y-0' : under ? 'z-10 translate-y-0' : 'z-0 translate-y-full'}`}>
+                          <div style={delay} className={`absolute inset-0 ${move} ${on || under ? 'translate-y-0' : '-translate-y-3/4'}`}>
+                            <Image src={src} alt="" fill sizes="(min-width: 1024px) 14vw, (min-width: 640px) 25vw, 50vw" loader={smartImageLoader} className="object-cover object-[50%_80%]" />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-2.5 text-sm text-white/85">{scene.label}</p>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
       </div>

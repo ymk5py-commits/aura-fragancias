@@ -1,5 +1,4 @@
 import Hero from '../../components/Hero';
-import FeatureSection from '../../components/FeatureSection';
 import PricingSection from '../../components/PricingSection';
 import Wholesale from '../../components/Wholesale';
 import TechnicalSection from '../../components/TechnicalSection';
@@ -8,11 +7,13 @@ import Reveal from '../../components/Reveal';
 import ProductCard from '../../components/ProductCard';
 import ScentFamilies from '../../components/ScentFamilies';
 import InspirationsMarquee from '../../components/InspirationsMarquee';
-import AsciiEditorial from '../../components/AsciiEditorial';
+import Moments from '../../components/Moments';
+import GiftCardBand from '../../components/GiftCardBand';
 import Link from 'next/link';
 import GuideLinks from '../../components/GuideLinks';
 import FlipGallery from '../../components/FlipGallery';
 import { productArtworkUrl } from '../../lib/productArtwork';
+import { inspirationLabel, photoAlt } from '../../lib/productCodes';
 import { ReviewCard } from '../../components/Reviews';
 import { getApprovedReviews } from '../../lib/server/reviews';
 import { ArrowRight } from 'lucide-react';
@@ -34,17 +35,16 @@ export default async function HomePage() {
   const gallery = [...products.filter((p) => p.badge === 'New'), ...products]
     .filter((p, i, list) => !shown.has(p.code) && list.findIndex((q) => q.code === p.code) === i)
     .slice(0, 5)
-    .map((p) => ({ src: productArtworkUrl(p), alt: `${p.name}, inspiración ${p.inspiration}`, title: p.name, note: `Inspiración ${p.inspiration} · ${p.family.toLowerCase()}`, href: `/producto/${p.code}` }));
+    .map((p) => ({ src: productArtworkUrl(p), alt: photoAlt(p), title: p.name, note: [inspirationLabel(p), p.family.toLowerCase()].filter(Boolean).join(' · '), href: `/producto/${p.code}` }));
 
   return (
     <main>
       <Hero title={settings.heroTitle} subtitle={settings.heroSubtitle} image={settings.heroImage} />
 
-      <section id="top-ventas" className="relative py-10 sm:py-24 bg-aura-ivory scroll-mt-24 aura-grid overflow-hidden">
+      <section id="top-ventas" className="relative py-10 sm:py-24 bg-aura-ivory scroll-mt-24 overflow-hidden">
         <div className="section-shell relative">
           <Reveal className="mb-7 sm:mb-12 grid gap-7 md:grid-cols-[1fr_auto] md:items-end">
             <div>
-              <span className="eyebrow mb-4">Elegidos por nuestros clientes</span>
               <h2 className="max-w-3xl text-[clamp(2.35rem,7vw,6.4rem)] font-luxury font-semibold leading-[0.92] tracking-[-0.055em] text-aura-ink">
                 Los aromas que dejan <span className="text-aura-cognac">huella.</span>
               </h2>
@@ -75,21 +75,29 @@ export default async function HomePage() {
                 <ProductCard perfume={p} rank={i + 2} />
               </Reveal>
             ))}
+            {/* Completa la última fila cuando los más vendidos no la llenan. */}
+            {bestSellers.length > 1 && bestSellers.length % 4 !== 1 && (
+              <Link href="/buscar" className="group flex min-h-44 flex-col justify-between bg-aura-wine p-5 text-white transition-colors hover:bg-aura-ink sm:p-7">
+                <span className="font-luxury text-2xl font-semibold leading-[1.02] tracking-[-0.04em] sm:text-4xl">Ver las {products.length} fragancias</span>
+                <ArrowRight size={24} className="self-end transition-transform duration-300 group-hover:translate-x-1.5" aria-hidden="true" />
+              </Link>
+            )}
           </div>
         </div>
       </section>
 
+      <Moments />
+
       {gallery.length === 5 && (
-        <section className="bg-aura-ink py-16 text-aura-ivory sm:py-28" aria-labelledby="home-gallery">
+        <section className="bg-aura-ivory py-16 text-aura-ink sm:py-28" aria-labelledby="home-gallery">
           <div className="section-shell">
             <div className="mb-12 grid gap-6 sm:mb-20 md:grid-cols-[1fr_auto] md:items-end">
               <div>
-                <span className="eyebrow mb-4" style={{ color: "var(--color-aura-gold)" }}>Para descubrir</span>
                 <h2 id="home-gallery" className="max-w-3xl text-[clamp(2.1rem,6vw,5rem)] font-luxury font-semibold leading-[0.95] tracking-[-0.045em]">
-                  Más allá de los <span className="text-aura-gold">favoritos.</span>
+                  Más allá de los <span className="text-aura-cognac">favoritos.</span>
                 </h2>
               </div>
-              <Link href="/buscar" className="group inline-flex min-h-11 items-center gap-2 border-b border-aura-ivory/30 text-[10px] font-bold uppercase tracking-[0.16em] transition-colors hover:border-aura-gold hover:text-aura-gold">
+              <Link href="/buscar" className="group inline-flex min-h-11 items-center gap-2 border-b border-aura-ink/30 text-[10px] font-bold uppercase tracking-[0.16em] transition-colors hover:border-aura-cognac hover:text-aura-cognac">
                 Ver todo el catálogo
                 <ArrowRight size={14} className="transition-transform group-hover:translate-x-1" />
               </Link>
@@ -99,14 +107,13 @@ export default async function HomePage() {
         </section>
       )}
 
-      {publicReviews.length > 0 && <section className="bg-aura-sand py-12 sm:py-20" aria-labelledby="home-reviews"><div className="section-shell"><span className="eyebrow mb-4">Experiencias de nuestros clientes</span><h2 id="home-reviews" className="mb-8 font-luxury text-3xl font-semibold sm:text-5xl">Así se vive Äura.</h2><div className="grid gap-4 md:grid-cols-3">{publicReviews.map((r) => <div key={r.id}><ReviewCard review={r} /><Link href={`/producto/${r.productId}#resenas`} className="mt-3 inline-flex min-h-11 items-center text-sm text-aura-cognac underline">Conocer la fragancia</Link></div>)}</div></div></section>}
+      {publicReviews.length > 0 && <section className="bg-aura-sand py-12 sm:py-20" aria-labelledby="home-reviews"><div className="section-shell"><h2 id="home-reviews" className="mb-8 font-luxury text-3xl font-semibold sm:text-5xl">Así se vive Äura.</h2><div className="grid gap-4 md:grid-cols-3">{publicReviews.map((r) => <div key={r.id}><ReviewCard review={r} /><Link href={`/producto/${r.productId}#resenas`} className="mt-3 inline-flex min-h-11 items-center text-sm text-aura-cognac underline">Conocer la fragancia</Link></div>)}</div></div></section>}
+      <GiftCardBand />
       <InspirationsMarquee />
-      <AsciiEditorial />
-      <FeatureSection />
+      <TechnicalSection />
       <ScentFamilies />
       <PricingSection />
       <Wholesale />
-      <TechnicalSection />
       <GuideLinks />
       <HomeFaq />
     </main>

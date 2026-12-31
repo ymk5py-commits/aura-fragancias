@@ -43,35 +43,30 @@ export default function HomeFaq() {
   return (
     <section id="faq" aria-labelledby="faq-title" className="py-20 sm:py-28 bg-aura-ivory scroll-mt-24">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(faqJsonLd) }} />
-      <div className="container mx-auto px-5 sm:px-6 max-w-3xl">
-        <div className="text-center mb-12">
-          <span className="text-aura-gold-deep font-semibold tracking-[0.4em] text-[10px] sm:text-[11px] uppercase mb-3 block">
-            Resolvé tus dudas
-          </span>
-          <h2 id="faq-title" className="text-3xl sm:text-5xl font-luxury text-aura-ink mb-5">Preguntas Frecuentes</h2>
-          <div className="rule-gold w-20 mx-auto" />
-        </div>
-
-        <div className="divide-y divide-zinc-200/70 border-y border-zinc-200/70 bg-white/40">
+      <div className="section-shell grid gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
+        <h2 id="faq-title" className="max-w-[9ch] font-luxury text-[clamp(2.4rem,5vw,4.6rem)] font-semibold leading-[0.94] tracking-[-0.055em] text-aura-ink">Preguntas frecuentes</h2>
+        <div>
+        <div className="divide-y divide-aura-ink/15 border-y border-aura-ink/15">
           {FAQS.map((f) => (
-            <details key={f.q} className="group py-5 px-4 sm:px-6">
+            <details key={f.q} className="group py-5">
               <summary className="flex items-center justify-between cursor-pointer list-none text-left">
                 <h3 className="text-base sm:text-lg font-semibold text-zinc-900 pr-6">{f.q}</h3>
-                <span className="text-aura-gold-deep text-xl leading-none transition-transform duration-300 group-open:rotate-45 shrink-0">+</span>
+                <span className="text-aura-cognac text-2xl leading-none transition-transform duration-300 group-open:rotate-45 shrink-0">+</span>
               </summary>
-              <p className="mt-3 text-zinc-600 text-[15px] leading-relaxed font-light">{f.a}</p>
+              <p className="mt-3 max-w-[68ch] text-[15px] leading-relaxed text-aura-ink/75">{f.a}</p>
             </details>
           ))}
         </div>
 
-        <p className="mt-10 text-center text-sm text-zinc-500">
+        <p className="mt-7 text-sm text-aura-ink/70">
           Más detalles en{' '}
-          <Link href="/envios-y-devoluciones" className="text-aura-gold-deep font-semibold hover:underline">Envíos y Devoluciones</Link>
+          <Link href="/envios-y-devoluciones" className="font-semibold text-aura-cognac underline underline-offset-4">Envíos y Devoluciones</Link>
           {' '}·{' '}
-          <Link href="/sobre-inspiraciones" className="text-aura-gold-deep font-semibold hover:underline">Sobre las Inspiraciones</Link>
+          <Link href="/sobre-inspiraciones" className="font-semibold text-aura-cognac underline underline-offset-4">Sobre las Inspiraciones</Link>
           {' '}·{' '}
-          <Link href="/mayoristas" className="text-aura-gold-deep font-semibold hover:underline">Mayoristas</Link>
+          <Link href="/mayoristas" className="font-semibold text-aura-cognac underline underline-offset-4">Mayoristas</Link>
         </p>
+        </div>
       </div>
     </section>
   );

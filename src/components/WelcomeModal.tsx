@@ -1,7 +1,9 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { X, CheckCircle2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
+import { X } from 'lucide-react';
+import smartImageLoader from '../lib/imageLoader';
 import { useSettings } from '../context/SettingsContext';
 
 interface WelcomeModalProps {
@@ -13,11 +15,32 @@ const WelcomeModal: React.FC<WelcomeModalProps> = ({ onAccept, onReject }) => {
   const { settings } = useSettings();
   const [isVisible, setIsVisible] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+  const dialog = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => setIsVisible(true), 400);
     return () => clearTimeout(timer);
   }, []);
+
+  // El foco entra al aviso y vuelve a donde estaba cuando se cierra.
+  useEffect(() => {
+    if (!isVisible) return;
+    const before = document.activeElement as HTMLElement | null;
+    dialog.current?.focus({ preventScroll: true });
+    return () => before?.focus?.({ preventScroll: true });
+  }, [isVisible]);
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === 'Escape') { event.stopPropagation(); handleClose(onReject); return; }
+    if (event.key !== 'Tab') return;
+    const buttons = dialog.current?.querySelectorAll('button');
+    if (!buttons?.length) return;
+    const first = buttons[0], last = buttons[buttons.length - 1];
+    if (event.shiftKey ? document.activeElement === first || document.activeElement === dialog.current : document.activeElement === last) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  };
 
   const handleClose = (callback: () => void) => {
     setIsClosing(true);
@@ -27,65 +50,29 @@ const WelcomeModal: React.FC<WelcomeModalProps> = ({ onAccept, onReject }) => {
   if (!isVisible) return null;
 
   return (
-    <div className={`fixed inset-0 z-[300] flex items-center justify-center px-4 transition-all duration-500 ${isClosing ? 'opacity-0' : 'opacity-100'}`}>
-      <div className="absolute inset-0 bg-aura-ink/85 backdrop-blur-md" onClick={() => handleClose(onReject)}></div>
+    <div data-bienvenida className={`fixed inset-0 z-[300] flex items-end justify-center p-4 transition-opacity duration-500 sm:items-center ${isClosing ? 'opacity-0' : 'opacity-100'}`}>
+      <div className="absolute inset-0 bg-aura-ink/70" onClick={() => handleClose(onReject)}></div>
 
-      <div className={`relative w-full max-w-md overflow-hidden bg-aura-charcoal border border-white/10 shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)] transition-all duration-500 transform ${isClosing ? 'scale-95 translate-y-10' : 'scale-100 translate-y-0'}`}>
-        {/* Filete dorado superior */}
-        <div className="h-px bg-gradient-to-r from-transparent via-aura-gold to-transparent w-full" />
-
-        <button
-          onClick={() => handleClose(onReject)}
-          aria-label="Cerrar"
-          className="absolute top-4 right-4 p-2 text-white/40 hover:text-white transition-colors z-10"
-        >
+      <div ref={dialog} tabIndex={-1} onKeyDown={onKeyDown} role="dialog" aria-modal="true" aria-labelledby="bienvenida-titulo" className={`relative grid outline-none w-full max-w-md overflow-hidden bg-aura-ivory transition-transform duration-500 sm:max-w-3xl sm:grid-cols-2 ${isClosing ? 'translate-y-6' : 'translate-y-0'}`}>
+        <button onClick={() => handleClose(onReject)} aria-label="Cerrar" className="absolute right-2 top-2 z-10 grid size-11 place-items-center text-aura-ink/70 transition-colors hover:text-aura-ink">
           <X size={20} />
         </button>
-
-        <div className="p-8 sm:p-12 text-center">
-          <img
-            src="/brand/aura-wordmark-white.png"
-            alt="Äura Fragancias"
-            className="mx-auto mb-7 h-auto w-40"
-            width={1600}
-            height={534}
-          />
-
-          <span className="text-aura-gold font-semibold tracking-[0.35em] text-[10px] uppercase mb-4 block">
-            Regalo de bienvenida
-          </span>
-          <h2 className="text-3xl sm:text-4xl font-luxury text-white leading-tight mb-4">
-            {settings.welcomePercent}% OFF en tu primera compra
-          </h2>
-
-          <p className="text-white/55 text-sm mb-8 leading-relaxed font-light max-w-xs mx-auto">
-            Un beneficio exclusivo para conocer la alta perfumería Äura.
-          </p>
-
-          <div className="border border-dashed border-aura-gold/40 bg-white/[0.03] p-4 mb-8">
-            <span className="text-[9px] font-semibold text-white/40 uppercase tracking-[0.3em] block mb-1.5">Tu código</span>
-            <span className="text-xl font-semibold text-champagne tracking-[0.25em] uppercase">{settings.welcomeCode}</span>
-          </div>
-
-          <div className="flex flex-col gap-3">
-            <button
-              onClick={() => handleClose(() => onAccept(settings.welcomeCode))}
-              className="w-full bg-aura-gold text-aura-ink py-4 text-[11px] font-bold tracking-[0.25em] uppercase hover:bg-white transition-colors duration-300 flex items-center justify-center gap-2 active:scale-[0.98]"
-            >
-              <CheckCircle2 size={15} />
-              Aplicar mi descuento
-            </button>
-            <button
-              onClick={() => handleClose(onReject)}
-              className="w-full py-3 text-[10px] font-semibold text-white/35 hover:text-white/70 transition-colors tracking-[0.25em] uppercase"
-            >
-              Ahora no
-            </button>
-          </div>
+        <div className="relative h-40 bg-aura-sand sm:h-auto">
+          <Image src="/films/unisex.jpg" alt="" fill sizes="(min-width: 640px) 384px, 100vw" loader={smartImageLoader} className="object-cover object-[50%_82%]" />
         </div>
-
-        <div className="border-t border-white/5 p-4 text-center">
-          <p className="text-[9px] text-white/30 uppercase tracking-[0.25em]">Válido en perfumes · No aplica a Gift Cards</p>
+        <div className="p-6 sm:p-9">
+          <h2 id="bienvenida-titulo" className="max-w-[12ch] font-luxury text-3xl font-semibold leading-[0.98] tracking-[-0.045em] text-aura-wine sm:text-4xl">
+            {settings.welcomePercent}% menos en tu primera compra
+          </h2>
+          <p className="mt-4 text-sm leading-relaxed text-aura-ink/75">Usá este código al pagar, o aplicalo ahora:</p>
+          <p className="mt-3 border-y border-aura-ink/15 py-3 font-luxury text-xl font-semibold tracking-[0.04em] text-aura-ink">{settings.welcomeCode}</p>
+          <button onClick={() => handleClose(() => onAccept(settings.welcomeCode))} className="mt-6 min-h-12 w-full bg-aura-wine px-5 text-sm font-semibold text-white transition-colors hover:bg-aura-ink">
+            Aplicar mi descuento
+          </button>
+          <button onClick={() => handleClose(onReject)} className="mt-1 min-h-11 w-full text-sm text-aura-ink/70 transition-colors hover:text-aura-ink">
+            Ahora no
+          </button>
+          <p className="mt-2 text-xs text-aura-ink/70">Válido en perfumes. No aplica a Gift Cards.</p>
         </div>
       </div>
     </div>

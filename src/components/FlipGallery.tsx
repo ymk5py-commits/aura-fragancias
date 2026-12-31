@@ -171,7 +171,7 @@ export function FlipGallery({ items, interval = 4.5, duration = 0.9, className =
       {/* The viewer's place: as tall as the gallery on desktops. The picture on show is fitted over it; the caption
           and the controls sit inside it, over a soft fade. */}
       <div data-viewer className="relative aspect-[4/5] w-full bg-aura-charcoal sm:aspect-[4/3] lg:aspect-auto lg:h-[70svh]">
-        <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-end bg-[linear-gradient(to_top,rgb(33_23_25/0.9),rgb(33_23_25/0.55)_32%,rgb(33_23_25/0)_62%)] p-[clamp(16px,2vw,28px)] text-white">
+        <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-end bg-[linear-gradient(to_top,rgb(33_23_25/0.97),rgb(33_23_25/0.92)_38%,rgb(33_23_25/0)_60%)] sm:bg-[linear-gradient(to_top,rgb(33_23_25/0.9),rgb(33_23_25/0.55)_32%,rgb(33_23_25/0)_62%)] p-[clamp(16px,2vw,28px)] text-white">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
             <div ref={caption} className="min-w-0 overflow-hidden">
               <p className="text-[clamp(1.5rem,2.6vw,2.5rem)] leading-[1.02] font-medium tracking-[-0.03em]">{it.title}</p>

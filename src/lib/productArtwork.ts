@@ -1,5 +1,6 @@
 import type { Perfume } from '../types';
 import { catalogOlfactoryNotes } from './catalogNotes';
+import { PRODUCT_PHOTOS } from './productPhotos';
 
 // Las notas del catálogo eligen la ambientación; nunca se deducen del género.
 export const BOTANICAL_RULES = [
@@ -44,7 +45,7 @@ export const BOTANICAL_RULES = [
   ['almizcle', /almizcle|amizcle/],
   ['salvia', /salvia/],
   ['canela', /^canela$/],
-  ['caramelo', /caramelo|tofe/],
+  ['caramelo', /caramelo|toff?e/],
   ['anis', /^anis(?: estrellado)?$/],
   ['casis', /grosell|casis/],
   ['pepino', /pepino/],
@@ -94,10 +95,14 @@ export function productBotanicals(notes: readonly string[] = []): BotanicalKey[]
   return productBotanicalSelections(notes).map(({ key }) => key);
 }
 
-/** Solo presentación de la tienda: conserva la foto original en administración. */
-export function productArtworkUrl(product: Pick<Perfume, 'code' | 'notes' | 'imageUrl'>, view: 'catalog' | 'cutout' = 'catalog'): string {
+/**
+ * Imagen del perfume en la tienda: la foto realista si existe y sus notas siguen siendo las del catálogo;
+ * si no (código nuevo o notas cambiadas), la imagen compuesta con las notas actuales.
+ */
+export function productArtworkUrl(product: Pick<Perfume, 'code' | 'notes' | 'imageUrl'>): string {
   if (!/^(CC|DD|UU)\d{3,6}$/i.test(product.code)) return product.imageUrl;
-  const params = new URLSearchParams({ v: '4', notes: productBotanicals(catalogOlfactoryNotes(product)).join(',') });
-  if (view === 'cutout') params.set('view', 'cutout');
-  return `/api/perfume-art/${encodeURIComponent(product.code.toUpperCase())}?${params}`;
+  const code = product.code.toUpperCase();
+  const notes = productBotanicals(catalogOlfactoryNotes(product)).join(',');
+  if (PRODUCT_PHOTOS[code] === notes) return `/products/fotos-v1/${code}.jpg`;
+  return `/api/perfume-art/${encodeURIComponent(code)}?${new URLSearchParams({ v: '4', notes })}`;
 }

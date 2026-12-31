@@ -89,9 +89,10 @@ const Footer: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex flex-col gap-2 py-7 pb-[max(1.75rem,env(safe-area-inset-bottom))] text-[10px] font-medium uppercase tracking-[0.14em] text-white/38 sm:flex-row sm:justify-between">
+        <div className="flex flex-col gap-2 py-7 pb-[max(1.75rem,env(safe-area-inset-bottom))] text-[10px] font-medium uppercase tracking-[0.14em] text-white/65 sm:flex-row sm:justify-between">
           <span>&copy; {new Date().getFullYear()} Äura Fragancias. Todos los derechos reservados.</span>
           <span>Perfumes de inspiración olfativa.</span>
+          <span>Producto desarrollado por Croman Dev</span>
         </div>
       </div>
     </footer>

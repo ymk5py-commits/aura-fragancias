@@ -13,7 +13,7 @@ function load(file, imports = {}) {
 }
 const codes = load('../src/lib/productCodes.ts');
 const catalogNotes = load('../src/lib/catalogNotes.ts');
-const artwork = load('../src/lib/productArtwork.ts', { './catalogNotes': catalogNotes });
+const artwork = load('../src/lib/productArtwork.ts', { './catalogNotes': catalogNotes, './productPhotos': { PRODUCT_PHOTOS: {} } });
 
 test('el código nuevo sigue al género y continúa desde el mayor que ya existe', () => {
   const existing = ['CC251', 'CC017', 'DD202', 'DD015', 'UU019'];
@@ -60,4 +60,11 @@ test('un código fuera del formato no tiene imagen automática', () => {
   assert.equal(codes.isArtworkCode('ABC1'), false);
   assert.equal(codes.isArtworkCode('CC12'), false);
   assert.equal(artwork.productArtworkUrl({ code: 'ABC1', notes: [], imageUrl: '' }), '');
+});
+
+test('sin inspiración cargada no queda la palabra «Inspiración» suelta', () => {
+  assert.equal(codes.inspirationLabel({ inspiration: 'Azzaro' }), 'Inspiración Azzaro');
+  assert.equal(codes.inspirationLabel({ inspiration: '  ' }), 'Extrait de Parfum');
+  assert.equal(codes.photoAlt({ name: 'CANDY', code: 'DD044', inspiration: 'PRADA' }), 'CANDY — inspiración PRADA');
+  assert.equal(codes.photoAlt({ name: 'Fame In Love', code: 'DD214', inspiration: '' }), 'Fame In Love — Äura DD214');
 });

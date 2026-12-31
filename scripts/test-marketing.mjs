@@ -143,13 +143,14 @@ test('initial page view is not duplicated by React Strict Mode, and client navig
 });
 
 test('Meta feed matches product codes, uses current artwork and lands on the advertised size', async () => {
-  const feed = async (soldOut) => (await load('../src/app/feed-meta.xml/route.ts', {
-    '../../lib/serverData': { getVisibleProducts: async () => [{ ...product, soldOut }], getSettings: async () => ({ price10: 30000, price30: 70000, price50: 120000 }) },
+  const feed = async (soldOut, cambios = {}) => (await load('../src/app/feed-meta.xml/route.ts', {
+    '../../lib/serverData': { getVisibleProducts: async () => [{ ...product, soldOut, ...cambios }], getSettings: async () => ({ price10: 30000, price30: 70000, price50: 120000 }) },
     '../../lib/site': { SITE: 'https://www.aurafragancias.store' },
     '../../lib/productCopy': { buildProductDescription: () => 'Perfume' },
     '../../lib/productArtwork': { productArtworkUrl: p => `/api/perfume-art/${p.code}?v=4&notes=peonia` },
     '../../lib/giftCards': { GIFT_CARD_CODE: 'GIFT-CARD', GIFT_CARD_IMAGE: '/editorial/gift-card-aura.webp', GIFT_CARD_MIN: 100000, GIFT_CARD_DAYS: 60 },
     '../../lib/availability': load('../src/lib/availability.ts', {}),
+    '../../lib/productCodes': load('../src/lib/productCodes.ts', {}),
   }, { Response, URL }).GET()).text();
   const xml = await feed();
   assert.equal(xml.match(/in_stock/g).length, 2); assert.doesNotMatch(xml, /out_of_stock/);
@@ -158,6 +159,7 @@ test('Meta feed matches product codes, uses current artwork and lands on the adv
   assert.match(xml, /<g:id>DD161<\/g:id>/);
   assert.match(xml, /https:\/\/www\.aurafragancias\.store\/api\/perfume-art\/DD161\?v=4&amp;notes=peonia/);
   assert.match(xml, /producto\/DD161\?size=10/);
+  assert.doesNotMatch(await feed([], { inspiration: '' }), /Inspiración\s*</, 'sin inspiración cargada no queda la palabra suelta');
   assert.match(xml, /<g:price>30000 PYG<\/g:price>/);
   assert.match(xml, /<g:id>GIFT-CARD<\/g:id>/);
   assert.match(xml, /<g:price>100000 PYG<\/g:price>/);

@@ -27,6 +27,7 @@ const StickyBuyBar: React.FC<{
 
   return (
     <div
+      data-barra-compra={show ? 'visible' : 'oculta'}
       className={`fixed inset-x-0 bottom-0 z-[90] lg:hidden border-t border-zinc-200 bg-white/95 backdrop-blur px-4 py-3 transition-transform duration-300 ${show ? 'translate-y-0' : 'translate-y-full'}`}
       style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
       aria-hidden={!show}
@@ -35,10 +36,10 @@ const StickyBuyBar: React.FC<{
       <div className="flex items-center gap-4">
         <div className="min-w-0 flex-1">
           <p className="text-base font-bold text-zinc-900 leading-none tabular">Gs. {price.toLocaleString('es-PY')}</p>
-          <p className="mt-1 truncate text-[11px] text-zinc-500">{hint}</p>
+          <p className="mt-1 truncate text-xs text-zinc-600">{hint}</p>
         </div>
         <button type="button" onClick={onClick} disabled={soldOut}
-          className="shrink-0 bg-aura-ink text-white px-6 py-3.5 rounded-sm text-[10px] font-bold tracking-[0.2em] uppercase flex items-center gap-2 hover:bg-aura-gold transition-colors active:scale-[0.98] disabled:bg-zinc-200 disabled:text-zinc-600">
+          className="shrink-0 bg-aura-wine text-white px-6 min-h-12 text-sm font-semibold flex items-center gap-2 hover:bg-aura-ink transition-colors active:scale-[0.98] disabled:bg-zinc-200 disabled:text-zinc-600">
           {soldOut ? 'Sin stock' : <><ShoppingBag size={15} /> Agregar</>}
         </button>
       </div>

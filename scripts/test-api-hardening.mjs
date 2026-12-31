@@ -12,7 +12,7 @@ function load(file, imports = {}) {
   return exports;
 }
 const catalogNotes = load('../src/lib/catalogNotes.ts');
-const artwork = load('../src/lib/productArtwork.ts', { './catalogNotes': catalogNotes });
+const artwork = load('../src/lib/productArtwork.ts', { './catalogNotes': catalogNotes, './productPhotos': { PRODUCT_PHOTOS: {} } });
 const { createRateLimiter } = load('../src/lib/server/rateLimit.ts');
 const capi = load('../src/lib/server/capiEvent.ts');
 const art = load('../src/lib/server/artworkRequest.ts', { '../productArtwork': artwork, '../catalogNotes': catalogNotes });
@@ -151,12 +151,10 @@ test('si las notas pedidas no son las del catálogo, se redirige a la URL correc
 
 test('las URLs que arma la propia tienda nunca se redirigen ni se rechazan', () => {
   for (const producto of catalogo) {
-    for (const view of ['catalog', 'cutout']) {
-      const url = new URL(artwork.productArtworkUrl({ ...producto, imageUrl: '' }, view), 'https://x.example');
-      const code = decodeURIComponent(url.pathname.split('/').pop());
-      const parsed = art.parseArtworkParams({ code, notes: url.searchParams.get('notes'), version: url.searchParams.get('v'), view: url.searchParams.get('view') });
-      assert.ok(parsed, url.href);
-      assert.equal(art.resolveCatalogArtwork(parsed, catalogo).kind, 'render', url.href);
-    }
+    const url = new URL(artwork.productArtworkUrl({ ...producto, imageUrl: '' }), 'https://x.example');
+    const code = decodeURIComponent(url.pathname.split('/').pop());
+    const parsed = art.parseArtworkParams({ code, notes: url.searchParams.get('notes'), version: url.searchParams.get('v'), view: url.searchParams.get('view') });
+    assert.ok(parsed, url.href);
+    assert.equal(art.resolveCatalogArtwork(parsed, catalogo).kind, 'render', url.href);
   }
 });

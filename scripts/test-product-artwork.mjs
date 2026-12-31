@@ -13,7 +13,9 @@ function load(file, imports = {}) {
   return exports;
 }
 const catalogNotes = load('../src/lib/catalogNotes.ts');
-const art = load('../src/lib/productArtwork.ts', { './catalogNotes': catalogNotes });
+// En estas pruebas solo UU7777 tiene foto.
+const PRODUCT_PHOTOS = { UU7777: 'coco' };
+const art = load('../src/lib/productArtwork.ts', { './catalogNotes': catalogNotes, './productPhotos': { PRODUCT_PHOTOS } });
 const products = [
   { code: 'DD161', notes: ['VAINILLA', 'PEONÍA', 'BERGAMOTA'], imageUrl: 'original.jpg' },
   { code: 'CC165', notes: ['PIMIENTA ROSA', 'PIMIENTA NEGRA', 'TABACO'], imageUrl: 'original.jpg' },
@@ -27,6 +29,7 @@ test('Google puede rastrear las imágenes públicas; administración y API sigue
 });
 
 test('las notas controlan la ambientación, incluidas tildes y errores conocidos; pimienta rosa no produce rosas', () => {
+  assert.deepEqual(Array.from(art.productBotanicals(['CARDAMOMO', 'TOFFEE', 'MADERA AMBARADA'])), Array.from(art.productBotanicals(['CARDAMOMO', 'TÓFE', 'AMBARWOOD'])));
   assert.deepEqual(Array.from(art.productBotanicals(products[0].notes)), ['peonia', 'vainilla', 'bergamota']);
   assert.deepEqual(Array.from(art.productBotanicals(products[1].notes)), ['pimienta-rosa', 'pimienta-negra', 'tabaco']);
   assert.deepEqual(Array.from(art.productBotanicals(['BERGAMONTA', 'CARDOMOMO'])), ['bergamota', 'cardamomo']);
@@ -43,13 +46,9 @@ test('nuevos códigos generan imagen sin alterar la foto de administración; la 
   assert.notEqual(art.productArtworkUrl(products[0]), art.productArtworkUrl({ ...products[0], notes: ['LIMÓN'] }));
 });
 
-test('la vista rápida pide transparencia en una URL independiente de las fichas del catálogo', () => {
-  const original = art.productArtworkUrl(products[0]);
-  const cutout = new URL(art.productArtworkUrl(products[0], 'cutout'), 'https://example.com');
-  assert.equal(cutout.searchParams.get('view'), 'cutout');
-  assert.equal(cutout.searchParams.get('notes'), new URL(original, 'https://example.com').searchParams.get('notes'));
-  assert.equal(art.productArtworkUrl(products[0]), original);
-  assert.equal(art.productArtworkUrl({ code: 'GIFT-CARD', notes: [], imageUrl: '/gift.jpg' }, 'cutout'), '/gift.jpg');
+test('un perfume con foto la usa mientras sus notas sean las de la foto; si cambian, vuelve la ilustración', () => {
+  assert.equal(art.productArtworkUrl({ code: 'UU7777', notes: ['COCO'], imageUrl: '' }), '/products/fotos-v1/UU7777.jpg');
+  assert.match(art.productArtworkUrl({ code: 'UU7777', notes: ['LIMÓN'], imageUrl: '' }), /^\/api\/perfume-art\/UU7777\?v=4&notes=limon$/);
 });
 
 test('los perfiles que quedaban con un detalle ahora ofrecen tres notas distintas', () => {

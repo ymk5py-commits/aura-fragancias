@@ -2,6 +2,8 @@ import { getVisibleProducts, getSettings } from '../../lib/serverData';
 import { SITE } from '../../lib/site';
 import { buildProductDescription } from '../../lib/productCopy';
 import { isSoldOut } from '../../lib/availability';
+import { productArtworkUrl } from '../../lib/productArtwork';
+import { inspirationLabel } from '../../lib/productCodes';
 
 // Feed único RSS 2.0 con namespace g: — sirve para Google Merchant Center
 // (Shopping/PMax) y para el catálogo de Meta a la vez.
@@ -37,14 +39,14 @@ export async function GET() {
   const items = products
     .flatMap((p) => {
       const desc = esc(buildProductDescription(p, settings));
-      const img = esc(new URL(feedImage(p.imageUrl || '/brand/aura-social-1200x630.png'), SITE).href);
+      const img = esc(new URL(feedImage(productArtworkUrl(p) || '/brand/aura-social-1200x630.png'), SITE).href);
       const cat = esc(genderCat(p.gender));
       return sizes.map(
         (s) => `
     <item>
       <g:id>${esc(p.code)}-${s.key}</g:id>
       <g:item_group_id>${esc(p.code)}</g:item_group_id>
-      <title>${esc(p.name)} ${s.label} — Inspiración ${esc(p.inspiration)}</title>
+      <title>${esc(p.name)} ${s.label} — ${esc(inspirationLabel(p))}</title>
       <description>${desc}</description>
       <link>${SITE}/producto/${esc(p.code)}?size=${s.key}</link>
       <g:image_link>${img}</g:image_link>
@@ -54,7 +56,7 @@ export async function GET() {
       <g:condition>new</g:condition>
       <g:identifier_exists>no</g:identifier_exists>
       <g:google_product_category>2915</g:google_product_category>
-      <g:product_type>Perfumes &gt; ${cat} &gt; Inspiración ${esc(p.inspiration)}</g:product_type>
+      <g:product_type>Perfumes &gt; ${cat} &gt; ${esc(inspirationLabel(p))}</g:product_type>
       <g:size>${s.label}</g:size>
     </item>`
       );

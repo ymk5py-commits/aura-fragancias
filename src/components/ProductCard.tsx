@@ -10,6 +10,9 @@ import { useSettings } from '../context/SettingsContext';
 import { useCart } from '../context/CartContext';
 import smartImageLoader from '../lib/imageLoader';
 import { productArtworkUrl } from '../lib/productArtwork';
+import { noteScenes } from '../lib/noteScenes';
+import { inspirationLabel, photoAlt } from '../lib/productCodes';
+import NoteThumbs from './NoteThumbs';
 import { productLink, sizeKey } from '../lib/catalogSeo';
 import { ShoppingBag, X, Eye, Plus, Minus, Truck, ArrowRight } from 'lucide-react';
 import { trackProductView } from '../lib/productEvents';
@@ -26,6 +29,7 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
   const artworkUrl = productArtworkUrl(perfume);
   const { addToCart } = useCart();
   const [showDetails, setShowDetails] = useState(false);
+  const notes = showDetails ? noteScenes(perfume) : [];
   const [selectedSize, setSelectedSize] = useState<string>(() => sizeInStock(perfume, PRICES.map((p) => p.size), PRICES[1].size)); // 30 ml, o la más grande con stock
   const soldOut = isSoldOut(perfume, selectedSize);
   const allSoldOut = PRICES.every((p) => isSoldOut(perfume, p.size));
@@ -119,18 +123,18 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
     return (
       <>
         <div
-          className="group grid grid-cols-1 sm:grid-cols-12 bg-aura-ink text-white cursor-pointer overflow-hidden border border-white/5"
+          className="group grid grid-cols-1 sm:grid-cols-12 bg-aura-ink text-white cursor-pointer overflow-hidden"
           onClick={() => setShowDetails(true)}
         >
-          <div className="sm:col-span-7 relative aspect-[16/12] sm:aspect-auto sm:min-h-[420px] overflow-hidden">
+          <div className="sm:col-span-7 relative aspect-[16/12] sm:aspect-auto sm:min-h-[490px] overflow-hidden">
             {artworkUrl && (
               <Image
                 src={artworkUrl}
-                alt={`${perfume.name} — inspiración ${perfume.inspiration}`}
+                alt={photoAlt(perfume)}
                 fill
                 sizes="(max-width: 640px) 100vw, 58vw"
                 loader={smartImageLoader}
-                className="object-contain bg-[#f8f5f0] transition-transform duration-[1.2s] group-hover:scale-105"
+                className="object-cover object-[50%_58%] sm:object-[50%_77%] transition-transform duration-[1.2s] group-hover:scale-105"
               />
             )}
             <div className="absolute top-4 left-4 flex items-center gap-1.5 bg-aura-gold text-aura-ink px-3 py-1 text-[8px] sm:text-[9px] font-bold tracking-[0.2em]">
@@ -138,16 +142,16 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
             </div>
           </div>
           <div className="sm:col-span-5 flex flex-col justify-center p-7 sm:p-12">
-            <span className="text-aura-gold font-semibold tracking-[0.35em] text-[10px] uppercase mb-4">
-              Inspiración {perfume.inspiration}
+            <span className="mb-4 text-sm text-aura-gold-soft">
+              {inspirationLabel(perfume)}
             </span>
-            <h3 className="text-3xl sm:text-5xl font-luxury leading-[1.05] mb-3">
+            <h3 className="mb-3 font-luxury text-4xl font-semibold leading-[0.96] tracking-[-0.05em] sm:text-6xl">
               <Link href={productHref} onClick={openModal} className="hover:text-aura-gold transition-colors">{perfume.name}</Link>
             </h3>
-            <p className="text-white/50 text-[11px] font-medium tracking-[0.25em] uppercase mb-7">{perfume.family}</p>
+            <p className="mb-7 text-sm text-white/75">{perfume.family}</p>
             <div className="mb-8 flex flex-wrap items-center gap-x-6 gap-y-4">
               <div>
-                <span className="block text-[9px] tracking-[0.2em] uppercase text-white/40 mb-1.5">Intensidad</span>
+                <span className="mb-1.5 block text-sm text-white/75">Intensidad</span>
                 <div className="flex gap-1.5">
                   {[1, 2, 3, 4, 5].map((i) => (
                     <span key={i} className={`h-[3px] w-5 rounded-full ${i <= perfume.intensity ? 'bg-aura-gold' : 'bg-white/15'}`} />
@@ -155,14 +159,14 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
                 </div>
               </div>
               <div>
-                <span className="block text-[9px] tracking-[0.2em] uppercase text-white/40 mb-1">Desde</span>
+                <span className="mb-1 block text-sm text-white/75">Desde</span>
                 <span className="whitespace-nowrap font-luxury text-2xl text-champagne tabular">Gs. {fromPrice.toLocaleString('es-PY')}</span>
               </div>
             </div>
             <Link
               href={productHref}
               onClick={(e) => e.stopPropagation()}
-              className="self-start bg-white text-aura-ink px-8 py-3.5 text-[10px] font-bold tracking-[0.25em] uppercase hover:bg-aura-gold transition-colors duration-300 active-scale"
+              className="self-start bg-white text-aura-ink inline-flex min-h-12 items-center px-7 text-sm font-semibold hover:bg-aura-gold-soft transition-colors duration-300 active-scale"
             >
               Descubrir
             </Link>
@@ -191,7 +195,7 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
           {artworkUrl ? (
             <Image
               src={artworkUrl}
-              alt={`${perfume.name} — inspiración ${perfume.inspiration}`}
+              alt={photoAlt(perfume)}
               fill
               sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
               loader={smartImageLoader}
@@ -225,7 +229,7 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
 
         <div className="flex flex-col items-start px-0.5 pb-2 pt-4 text-left">
           <span className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-aura-cognac">
-            Inspiración {perfume.inspiration}
+            {inspirationLabel(perfume)}
           </span>
           <h3 className="mb-2 min-h-[2.35em] line-clamp-2 font-luxury text-base font-semibold leading-[1.12] tracking-[-0.025em] text-aura-ink transition-colors group-hover:text-aura-cognac sm:text-xl">
             <Link href={productHref} onClick={openModal}>{perfume.name}</Link>
@@ -285,16 +289,16 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
             </button>
 
             {/* Visual */}
-            <div className="w-full md:w-1/2 p-4 sm:p-5 md:p-3 flex items-center justify-center shrink-0">
-              <div className="relative w-full max-w-[520px] aspect-[6/5] md:aspect-[4/5]">
+            <div className="w-full shrink-0 md:w-1/2">
+              <div className="relative aspect-[6/5] w-full bg-aura-sand md:aspect-auto md:h-full md:min-h-[36rem]">
                 {artworkUrl ? (
                   <Image
-                    src={productArtworkUrl(perfume, 'cutout')}
+                    src={artworkUrl}
                     alt={perfume.name}
                     fill
                     sizes="(max-width: 768px) 95vw, 500px"
                     loader={smartImageLoader}
-                    className="object-contain"
+                    className="object-cover object-[50%_58%]"
                   />
                 ) : (
                   <div className="w-full h-full flex flex-col justify-center items-center p-8 text-center">
@@ -309,7 +313,7 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
             <div className="w-full md:w-1/2 p-7 sm:p-10 flex flex-col bg-white overflow-y-auto">
               <div className="mb-8">
                 <span className="text-aura-gold-deep font-semibold tracking-[0.35em] text-[10px] uppercase mb-3 block">
-                  Inspiración {perfume.inspiration}
+                  {inspirationLabel(perfume)}
                 </span>
                 <h2 id={`quick-view-${perfume.code}`} className="text-3xl sm:text-4xl font-luxury text-aura-ink leading-tight mb-2">{perfume.name}</h2>
                 <p className="text-[11px] text-zinc-500 font-medium tracking-[0.2em] uppercase">{perfume.family}</p>
@@ -378,16 +382,10 @@ const ProductCard: React.FC<Props> = ({ perfume, rank, featured }) => {
                   </div>
                 </div>
 
-                {perfume.notes?.length > 0 && (
+                {notes.length > 0 && (
                   <div>
                     <h4 className="text-[10px] font-bold uppercase tracking-[0.25em] text-zinc-500 mb-4">Notas Olfativas</h4>
-                    <div className="flex flex-wrap gap-2">
-                      {perfume.notes.map((n) => (
-                        <span key={n} className="text-[9px] font-semibold uppercase tracking-[0.12em] text-zinc-600 bg-aura-ivory border border-zinc-100 px-3 py-1.5">
-                          {n}
-                        </span>
-                      ))}
-                    </div>
+                    <NoteThumbs scenes={notes} />
                   </div>
                 )}
               </div>

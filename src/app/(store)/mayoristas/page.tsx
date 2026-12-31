@@ -55,16 +55,13 @@ const breadcrumbJsonLd = {
 
 export default function MayoristasPage() {
   return (
-    <main className="bg-white">
+    <main className="bg-aura-ivory">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd([faqJsonLd, breadcrumbJsonLd]) }} />
 
       {/* Encabezado */}
       <section className="bg-aura-ink text-white pt-40 pb-16 sm:pt-44 sm:pb-20">
         <div className="container mx-auto px-5 sm:px-6 max-w-4xl text-center">
-          <span className="text-aura-gold font-semibold tracking-[0.4em] text-[10px] sm:text-[11px] uppercase mb-5 block">
-            Negocio Äura · Reventa
-          </span>
-          <h1 className="text-4xl sm:text-6xl font-luxury leading-tight mb-6">
+          <h1 className="mb-6 font-luxury text-[clamp(2.6rem,6vw,5rem)] font-semibold leading-[0.95] tracking-[-0.055em]">
             Perfumes por Mayor en <span className="text-champagne">Paraguay</span>
           </h1>
           <p className="text-white/65 text-base sm:text-lg font-light leading-relaxed max-w-2xl mx-auto">
@@ -80,9 +77,9 @@ export default function MayoristasPage() {
       <Wholesale />
 
       {/* Preguntas frecuentes */}
-      <section aria-labelledby="faq-mayoristas" className="py-20 sm:py-24 bg-white">
+      <section aria-labelledby="faq-mayoristas" className="py-20 sm:py-24">
         <div className="container mx-auto px-5 sm:px-6 max-w-3xl">
-          <h2 id="faq-mayoristas" className="text-3xl sm:text-4xl font-luxury text-zinc-900 text-center mb-12">
+          <h2 id="faq-mayoristas" className="mb-12 text-center font-luxury text-3xl font-semibold tracking-[-0.045em] text-aura-ink sm:text-5xl">
             Preguntas frecuentes de mayoristas
           </h2>
           <div className="divide-y divide-zinc-100 border-y border-zinc-100">

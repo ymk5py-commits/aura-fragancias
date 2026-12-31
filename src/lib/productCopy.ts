@@ -34,9 +34,9 @@ export function buildProductDescription(perfume: Perfume, settings: SiteSettings
   const precioDesde = settings.price10.toLocaleString('es-PY');
 
   return (
-    `${perfume.name} es una fragancia ${genero} de Äura: una inspiración olfativa de ${perfume.inspiration} ` +
+    `${perfume.name} es una fragancia ${genero} de Äura${perfume.inspiration?.trim() ? `: una inspiración olfativa de ${perfume.inspiration}` : ''} ` +
     `elaborada como Extrait de Parfum con 30% de concentración, el formato más intenso de la perfumería. ` +
-    `Pertenece a la familia ${familia}${notas ? ` y despliega notas de ${notas}` : ''}, ` +
+    `${familia ? `Pertenece a la familia ${familia}${notas ? ` y despliega notas de ${notas}` : ''}, ` : notas ? `Despliega notas de ${notas}, ` : 'Se presenta '}` +
     `con una intensidad de ${perfume.intensity} sobre 5 y una fijación de ${perfume.duration} en la piel. ` +
     `Es ideal para ${uso}. ` +
     `Se elabora con esencias premium importadas y pasa por 21 días de macerado y reposo antes de cada envío. ` +

@@ -7,12 +7,16 @@ import { useSettings } from '../context/SettingsContext';
 import { useCart } from '../context/CartContext';
 import smartImageLoader from '../lib/imageLoader';
 import { productArtworkUrl } from '../lib/productArtwork';
+import { noteScenes } from '../lib/noteScenes';
+import { inspirationLabel, photoAlt } from '../lib/productCodes';
 import { isSoldOut, sizeInStock } from '../lib/availability';
 import { trackProductView } from '../lib/productEvents';
 import { ShoppingBag, Truck, Minus, Plus, ChevronRight } from 'lucide-react';
 import { Perfume, Review } from '../types';
 import { ProductReviews, Stars } from './Reviews';
 import StickyBuyBar from './StickyBuyBar';
+import NoteThumbs from './NoteThumbs';
+import NotesStage from './NotesStage';
 import { summarize } from '../lib/reviewsService';
 
 const IntensityBar = ({ level }: { level: number }) => (
@@ -35,6 +39,7 @@ interface ProductViewProps {
 const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML', description, related = [], breadcrumb, reviews = [] }) => {
   const { prices: PRICES } = useSettings();
   const artworkUrl = productArtworkUrl(perfume);
+  const notes = noteScenes(perfume);
   const { addToCart } = useCart();
   const [selectedSize, setSelectedSize] = useState<string>(() => sizeInStock(perfume, PRICES.map((p) => p.size), initialSize));
   const soldOut = isSoldOut(perfume, selectedSize);
@@ -74,7 +79,7 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
               {artworkUrl ? (
                 <Image
                   src={artworkUrl}
-                  alt={`${perfume.name} — inspiración ${perfume.inspiration}`}
+                  alt={photoAlt(perfume)}
                   fill
                   priority
                   sizes="(max-width: 1024px) 100vw, 500px"
@@ -92,7 +97,7 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
 
           <div className="flex w-full flex-col">
             <div className="mb-7">
-              <span className="mb-4 block text-[10px] font-bold uppercase tracking-[0.22em] text-aura-cognac">Äura / {perfume.code} / Inspiración {perfume.inspiration}</span>
+              <span className="mb-4 block text-[10px] font-bold uppercase tracking-[0.22em] text-aura-cognac">Äura / {perfume.code} / {inspirationLabel(perfume)}</span>
               <h1 className="mb-5 max-w-[13ch] font-luxury text-[clamp(3.2rem,6vw,6rem)] font-semibold leading-[0.9] tracking-[-0.06em] text-aura-ink">{perfume.name}</h1>
               {rating.count > 0 && (
                 <a href="#resenas" className="mt-3 inline-flex items-center gap-2 text-[12px] text-zinc-600 hover:text-zinc-900">
@@ -162,7 +167,7 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
                 <p><strong>Pagá por transferencia o QR.</strong> También podés coordinar tu compra por WhatsApp.</p>
               </div>
               <dl className="grid grid-cols-2 gap-4 bg-aura-sand p-4 text-sm">
-                <div><dt className="mb-2 text-[10px] font-bold uppercase tracking-wider text-aura-cognac">Perfil del aroma</dt><dd>{perfume.family}</dd></div>
+                {perfume.family?.trim() && <div><dt className="mb-2 text-[10px] font-bold uppercase tracking-wider text-aura-cognac">Perfil del aroma</dt><dd>{perfume.family}</dd></div>}
                 <div><dt className="mb-2 text-[10px] font-bold uppercase tracking-wider text-aura-cognac">Para acompañarte</dt><dd>{({ Daily: 'Oficina y uso diario', Casual: 'Salidas y encuentros', Night: 'Noche y ocasiones especiales' })[perfume.category]}</dd></div>
               </dl>
 
@@ -178,14 +183,10 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
                 </div>
               </div>
 
-              {perfume.notes?.length > 0 && (
+              {notes.length > 0 && (
                 <div>
                   <h4 className="text-[10px] font-bold uppercase tracking-[0.3em] text-zinc-600 mb-4">Notas Olfativas</h4>
-                  <div className="flex flex-wrap gap-2">
-                    {perfume.notes.map((n) => (
-                      <span key={n} className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-600 bg-aura-ivory border border-zinc-100 px-3 py-1.5">{n}</span>
-                    ))}
-                  </div>
+                  <NoteThumbs scenes={notes} />
                 </div>
               )}
 
@@ -199,6 +200,14 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
             </div>
           </div>
         </div>
+
+        {/* Con una sola foto de ingrediente no hay recorrido que mostrar. */}
+        {notes.filter((note) => note.image).length > 1 && (
+          <section aria-labelledby="notas" className="mt-16 border-t border-aura-ink/15 pt-9 sm:mt-24 sm:pt-12">
+            <h2 id="notas" className="mb-8 font-luxury text-3xl font-semibold tracking-[-0.04em] text-aura-ink sm:mb-12 sm:text-5xl">A qué huele {perfume.name}</h2>
+            <NotesStage key={perfume.code} name={perfume.name} scenes={notes.filter((note) => note.image)} bottle={artworkUrl} />
+          </section>
+        )}
 
         <p className="mt-9 text-sm text-aura-ink/65">¿Todavía estás eligiendo? <Link href="/guias/elegir-presentacion" className="text-aura-cognac underline">Compará los formatos de 10, 30 y 50 ml</Link></p>
         <ProductReviews productId={perfume.code} productName={perfume.name} reviews={reviews} />
@@ -223,7 +232,7 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
                     {productArtworkUrl(p) && (
                       <Image
                         src={productArtworkUrl(p)}
-                        alt={`${p.name} — inspiración ${p.inspiration}`}
+                        alt={photoAlt(p)}
                         fill
                         sizes="(max-width: 1024px) 50vw, 25vw"
                         loader={smartImageLoader}
@@ -233,7 +242,7 @@ const ProductView: React.FC<ProductViewProps> = ({ perfume, initialSize = '30 ML
                   </div>
                   <div className="pt-3 text-center">
                     <span className="text-[8px] font-bold text-aura-gold-deep uppercase tracking-[0.2em] block mb-1">
-                      Inspiración {p.inspiration}
+                      {inspirationLabel(p)}
                     </span>
                     <h3 className="text-[11px] sm:text-xs font-semibold text-zinc-900 uppercase tracking-[0.1em] line-clamp-2 group-hover:text-aura-gold-deep transition-colors">
                       {p.name}

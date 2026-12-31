@@ -4,6 +4,7 @@ import ProductView from '../../../../components/ProductView';
 import { getProducts, getSettings } from '../../../../lib/serverData';
 import { cldn } from '../../../../lib/img';
 import { productArtworkUrl } from '../../../../lib/productArtwork';
+import { inspirationLabel } from '../../../../lib/productCodes';
 import { SITE } from '../../../../lib/site';
 import { buildProductDescription } from '../../../../lib/productCopy';
 import { Perfume } from '../../../../types';
@@ -24,7 +25,7 @@ function pickRelated(all: Perfume[], current: Perfume, count = 4): Perfume[] {
     .map((p) => {
       const fam = (p.family || '').toLowerCase();
       const famScore = families.filter((f) => fam.includes(f)).length;
-      const inspScore = p.inspiration === current.inspiration ? 2 : 0;
+      const inspScore = current.inspiration?.trim() && p.inspiration === current.inspiration ? 2 : 0;
       return { p, score: famScore + inspScore + (p.salesScore || 0) / 1000 };
     })
     .sort((a, b) => b.score - a.score)
@@ -41,8 +42,8 @@ export async function generateMetadata({ params }: { params: Promise<{ code: str
   const { code } = await params;
   const perfume = await findProduct(code);
   if (!perfume) return { title: 'Producto no encontrado | Äura Fragancias' };
-  const title = `${perfume.name} — Inspiración ${perfume.inspiration} | Äura`;
-  const description = `${perfume.name}, inspiración olfativa de ${perfume.inspiration}. ${perfume.family}. Extrait de Parfum 30% en 10, 30 y 50 ml. Envíos a Paraguay.`;
+  const title = `${perfume.name} — ${inspirationLabel(perfume)} | Äura`;
+  const description = `${perfume.name}${perfume.inspiration?.trim() ? `, inspiración olfativa de ${perfume.inspiration}` : ''}. ${perfume.family ? `${perfume.family}. ` : ''}Extrait de Parfum 30% en 10, 30 y 50 ml. Envíos a Paraguay.`;
   const image = new URL(cldn(productArtworkUrl(perfume), 1000) || '/brand/aura-social-1200x630.png', SITE).href;
   return {
     title,

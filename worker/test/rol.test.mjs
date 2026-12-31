@@ -64,7 +64,7 @@ test('el rol es aura_worker, sin superusuario, y lee solo las columnas permitida
   const role = (await client.query("SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = 'aura_worker'")).rows[0];
   assert.deepEqual(role, { rolsuper: false, rolcreatedb: false, rolcreaterole: false });
   await client.query('SELECT id, order_id, status, total, shipping_cost, items, payment_method, pagopar_hash, created_at FROM orders LIMIT 1');
-  for (const column of ['name', 'phone', 'address', 'email', 'document', 'invoice', 'receipt_url']) await denied(`SELECT ${column} FROM orders LIMIT 1`);
+  for (const column of ['name', 'phone', 'address', 'email', 'document', 'invoice', 'receipt_url', 'receipt_path']) await denied(`SELECT ${column} FROM orders LIMIT 1`);
   await denied('SELECT * FROM orders LIMIT 1');
 });
 

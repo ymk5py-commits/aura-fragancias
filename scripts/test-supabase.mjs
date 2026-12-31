@@ -82,6 +82,12 @@ before(async () => {
   await db.query(readFileSync('supabase/migrations/007_stock.sql', 'utf8'));
   await db.query(readFileSync('supabase/migrations/008_stock_decimales.sql', 'utf8'));
   await db.query(readFileSync('supabase/migrations/009_borrar_y_corregir.sql', 'utf8'));
+  await db.query(readFileSync('supabase/migrations/002_storage.sql', 'utf8'));
+  await db.query(readFileSync('supabase/migrations/010_comprobantes_privados.sql', 'utf8'));
+  // Con solo el paso 1 aplicado, la tienda anterior tiene que seguir vendiendo y subiendo comprobantes.
+  await anon((c) => insert(c, 'orders', { id: hex32(900), ...pedido, receipt_url: 'https://db.ejemplo.test/x.jpg' }));
+  await anon((c) => c.query("insert into storage.objects (bucket_id, name) values ('comprobantes', 'AURA-TEST01-1234567890-foto.jpg')"));
+  await db.query(readFileSync('supabase/migrations/011_cerrar_comprobantes.sql', 'utf8'));
   await db.query("insert into public.products (id, code, name, visible) values ('A01','A01','Visible',true), ('H01','H01','Oculto',false)");
   await db.query("insert into public.settings (id, data) values ('site', '{\"price30\":70000}')");
 });
@@ -98,6 +104,47 @@ test('tienda: el id tiene que ser de 32 caracteres hex y los pedidos vacíos o g
   await assert.rejects(anon((c) => insert(c, 'orders', { id: 'hack', ...pedido })), /row-level security/);
   await assert.rejects(anon((c) => insert(c, 'orders', { id: hex32(5), ...pedido, items: [] })), /check constraint/);
   await assert.rejects(anon((c) => insert(c, 'orders', { id: hex32(6), ...pedido, address: 'x'.repeat(400) })), /check constraint/);
+});
+test('comprobantes: el visitante no puede escribir la ruta ni una dirección en su pedido', async () => {
+  const path = `${hex32(7)}/00000000-0000-4000-8000-000000000001.jpg`;
+  await assert.rejects(anon((c) => insert(c, 'orders', { id: hex32(7), ...pedido, receipt_path: path })), /row-level security/);
+  await assert.rejects(anon((c) => insert(c, 'orders', { id: hex32(7), ...pedido, receipt_url: 'https://ajeno.test/x' })), /row-level security/);
+});
+test('comprobantes: la carpeta es privada; nadie sube ni borra desde el navegador y solo mira el admin', async () => {
+  const bucket = await one("select public, file_size_limit, allowed_mime_types from storage.buckets where id = 'comprobantes'");
+  assert.deepEqual([bucket.public, Number(bucket.file_size_limit), bucket.allowed_mime_types], [false, 5242880, ['image/jpeg', 'application/pdf']]);
+  assert.equal((await one("select public from storage.buckets where id = 'products'")).public, true); // las fotos de la tienda no cambian
+  const add = "insert into storage.objects (bucket_id, name) values ('comprobantes', 'AURA-TEST01-1234567890-foto.jpg')";
+  await db.query(add);
+  try {
+    for (const who of [anon, user, caja, admin]) await assert.rejects(who((c) => c.query(add)), /row-level security/);
+    const seen = (who) => who(async (c) => (await c.query("select 1 from storage.objects where bucket_id = 'comprobantes'")).rowCount);
+    assert.deepEqual([await seen(anon), await seen(user), await seen(caja), await seen(admin)], [0, 0, 0, 1]);
+    assert.equal(await admin(async (c) => (await c.query("delete from storage.objects where bucket_id = 'comprobantes'")).rowCount), 0);
+  } finally {
+    await db.query("delete from storage.objects where bucket_id = 'comprobantes'");
+  }
+});
+test('comprobantes: el servidor anota uno por pedido, solo en pedidos recientes, pendientes y sin otro comprobante', async () => {
+  const { attachReceipt, requireWaitingOrder } = loadTs('src/lib/server/receiptUpload.ts');
+  const pdf = () => new Request('http://localhost/', { method: 'POST', body: Buffer.from('%PDF-1.4\n%%EOF') });
+  const stored = new Set();
+  const store = { put: async (path) => { stored.add(path); }, remove: async (path) => { stored.delete(path); } };
+  const id = hex32(8);
+  await insert(db, 'orders', { id, ...pedido });
+  await requireWaitingOrder(id, db);
+  const results = await Promise.allSettled([attachReceipt(pdf(), id, db, store), attachReceipt(pdf(), id, db, store)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  const { receipt_path: saved } = await one('select receipt_path from public.orders where id = $1', [id]);
+  assert.deepEqual([...stored], [saved]); // del que llegó segundo no queda ningún archivo
+  await assert.rejects(requireWaitingOrder(id, db), /no espera/);
+
+  await insert(db, 'orders', { id: hex32(9), ...pedido, status: 'cancelado' });
+  await insert(db, 'orders', { id: hex32(10), ...pedido, receipt_url: 'https://db.ejemplo.test/x' });
+  await insert(db, 'orders', { id: hex32(11), ...pedido, created_at: new Date(Date.now() - 31 * 60_000) });
+  for (const n of [9, 10, 11, 12]) await assert.rejects(requireWaitingOrder(hex32(n), db), /no espera/, `pedido ${n}`);
+  await assert.rejects(db.query('update public.orders set receipt_path = $2 where id = $1', [hex32(11), saved]), /check constraint/); // la ruta de otro pedido
+  await db.query('delete from public.orders where id = any($1)', [[8, 9, 10, 11].map(hex32)]);
 });
 test('tienda: no puede tocar el catálogo ni leer pedidos, y solo ve los productos visibles', async () => {
   await assert.rejects(anon((c) => c.query("update public.products set visible = false")), /permission denied/);

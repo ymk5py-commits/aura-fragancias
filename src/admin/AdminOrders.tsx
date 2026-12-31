@@ -2,13 +2,14 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Loader2, FileText, ExternalLink, CheckCircle2, XCircle, PackageOpen, Search, Phone, MapPin, RefreshCw,
+  Loader2, FileText, CheckCircle2, XCircle, PackageOpen, Search, Phone, MapPin, RefreshCw,
 } from 'lucide-react';
 import { Order, OrderStatus } from '../types';
 import { isGiftCard } from '../lib/giftCards';
 import { subscribeOrders, setOrderStatus } from '../lib/ordersService';
 import { confirmOrderAndRecordSale, cancelOrderAndSale } from '../lib/salesService';
 import { adminAuthHeaders } from '../lib/adminToken';
+import { ReceiptButton, receiptPath, useReceiptThumbs } from './ReceiptButton';
 
 const STATUS_STYLE: Record<OrderStatus, string> = {
   pendiente: 'bg-amber-50 text-amber-700 border-amber-200',
@@ -29,6 +30,7 @@ const AdminOrders: React.FC = () => {
   const [filter, setFilter] = useState<OrderStatus | 'todos'>('todos');
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState('');
+  const thumbs = useReceiptThumbs(orders);
 
   useEffect(() => {
     let unsub: (() => void) | undefined;
@@ -157,16 +159,8 @@ const AdminOrders: React.FC = () => {
               <div className="flex flex-col lg:flex-row lg:items-center gap-4">
                 {/* Comprobante */}
                 <div className="shrink-0">
-                  {o.receiptUrl ? (
-                    <a href={o.receiptUrl} target="_blank" rel="noopener noreferrer"
-                      className="block w-20 h-24 border border-zinc-200 overflow-hidden hover:border-aura-gold transition-colors relative group">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={o.receiptUrl} alt={`Comprobante ${o.orderId}`} className="w-full h-full object-cover"
-                        onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
-                      <span className="absolute inset-0 flex items-center justify-center bg-aura-ink/0 group-hover:bg-aura-ink/60 transition-colors">
-                        <ExternalLink size={16} className="text-white opacity-0 group-hover:opacity-100 transition-opacity" />
-                      </span>
-                    </a>
+                  {receiptPath(o) ? (
+                    <ReceiptButton order={o} path={receiptPath(o)!} thumb={thumbs[receiptPath(o)!]} onError={notify} />
                   ) : (
                     <div className="w-20 h-24 border border-dashed border-zinc-200 flex flex-col items-center justify-center gap-1 text-zinc-300">
                       <FileText size={18} />

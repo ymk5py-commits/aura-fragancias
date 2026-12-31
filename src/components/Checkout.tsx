@@ -9,7 +9,8 @@ import { useSettings } from '../context/SettingsContext';
 import { trackEvent } from '../lib/pixel';
 import { newEventId, capiTrack } from '../lib/tracking';
 import { toItem, gaBeginCheckout, gaGenerateLead } from '../lib/gtag';
-import { newOrderId, uploadReceipt, saveOrder, validateReceipt, RECEIPT_ACCEPT } from '../lib/ordersService';
+import { newOrderId, uploadReceipt, saveOrder, ReceiptRejected } from '../lib/ordersService';
+import { RECEIPT_ACCEPT, validateReceipt } from '../lib/receipts';
 import { errorDetail, errorText, reportIncident } from '../lib/incidentsService';
 import { PAY_TRANSFER } from '../lib/payments';
 import { cartStockIssue } from '../lib/stockCheck';
@@ -194,7 +195,7 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
     setReceipt(err ? null : file);
   };
 
-  /** Paso 2: sube el comprobante, guarda el pedido y abre WhatsApp. */
+  /** Paso 2: guarda el pedido, sube el comprobante y abre WhatsApp. */
   const handleCompleteOrder = async () => {
     if (sending) return;
     setSending(true);
@@ -209,30 +210,7 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
       ...(item.giftCard ? { giftCard: item.giftCard } : {}),
     }));
 
-    // 1) Comprobante (si lo adjuntó). Nunca bloquea la venta si falla.
-    let receiptUrl: string | undefined;
-    if (receipt) {
-      try {
-        receiptUrl = await uploadReceipt(receipt, orderId);
-      } catch (e) {
-        console.warn('[Äura] No se pudo subir el comprobante:', e);
-        setReceiptErr('No se pudo subir el comprobante. Podés enviarlo por WhatsApp.');
-        reportIncident({
-          source: 'comprobante',
-          message: errorText(e, 'No se pudo subir el comprobante.'),
-          detail: [errorDetail(e), `${receipt.name} · ${Math.round(receipt.size / 1024)} KB · ${receipt.type || 'sin tipo'}`]
-            .filter(Boolean)
-            .join(' · '),
-          orderId,
-          paymentMethod: formData.paymentMethod,
-          total,
-          customerName: formData.name.trim(),
-          customerPhone: phoneClean,
-        });
-      }
-    }
-
-    // 2) Pedido en la base de datos (para verlo en /admin). Tampoco bloquea la venta.
+    // 1) Pedido en la base de datos (para verlo en /admin). Nunca bloquea la venta si falla.
     const order: Order = {
       orderId,
       status: 'pendiente',
@@ -249,10 +227,10 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
       items,
       paymentMethod: formData.paymentMethod,
       ...(invoice ? { invoice } : {}),
-      ...(receiptUrl ? { receiptUrl } : {}),
     };
+    let orderRowId: string | undefined;
     try {
-      await saveOrder(order);
+      orderRowId = await saveOrder(order);
     } catch (e) {
       console.warn('[Äura] No se pudo guardar el pedido:', e);
       reportIncident({
@@ -265,6 +243,30 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
         customerName: formData.name.trim(),
         customerPhone: phoneClean,
       });
+    }
+
+    // 2) Comprobante (si lo adjuntó): el servidor lo revisa y lo suma al pedido ya guardado. Tampoco bloquea la venta.
+    let receiptSaved = false;
+    if (receipt && orderRowId) {
+      try {
+        await uploadReceipt(receipt, orderRowId);
+        receiptSaved = true;
+      } catch (e) {
+        console.warn('[Äura] No se pudo subir el comprobante:', e);
+        setReceiptErr(`${e instanceof ReceiptRejected ? e.message : 'No se pudo subir el comprobante.'} Tu pedido ya está: mandá el comprobante en el chat de WhatsApp.`);
+        reportIncident({
+          source: 'comprobante',
+          message: errorText(e, 'No se pudo subir el comprobante.'),
+          detail: [errorDetail(e), `${receipt.name} · ${Math.round(receipt.size / 1024)} KB · ${receipt.type || 'sin tipo'}`]
+            .filter(Boolean)
+            .join(' · '),
+          orderId,
+          paymentMethod: formData.paymentMethod,
+          total,
+          customerName: formData.name.trim(),
+          customerPhone: phoneClean,
+        });
+      }
     }
 
     // 3) Tracking: el redirect a WhatsApp es un Lead (el Purchase real se
@@ -303,8 +305,9 @@ const Checkout: React.FC<CheckoutProps> = ({ cart, onUpdateQuantity, onRemoveIte
       `Envío: ${digitalOnly ? 'Digital, sin costo' : isFreeShipping ? 'GRATIS' : shippingCost > 0 ? fmtGs(shippingCost) : 'A coordinar según zona'}\n` +
       `*TOTAL A TRANSFERIR: ${fmtGs(totalACobrar)}*\n` +
       (digitalOnly || isFreeShipping ? '\n' : shippingCost > 0 ? `_Incluye el delivery ya coordinado._\n\n` : `_El costo del envío se coordina aparte._\n\n`) +
-      (receiptUrl
-        ? `*Comprobante adjunto:*\n${receiptUrl}`
+      // Sin enlace: el comprobante es privado y se ve solo en el panel.
+      (receiptSaved
+        ? `*Comprobante:* ya lo adjunté en la web.`
         : `_Adjunto el comprobante de la transferencia en este chat._`)
     );
 

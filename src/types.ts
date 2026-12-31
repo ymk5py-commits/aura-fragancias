@@ -105,7 +105,8 @@ export interface Order {
   freeShipping: boolean;
   items: OrderItem[];
   // Pago
-  receiptUrl?: string;   // comprobante de transferencia subido por el cliente
+  receiptPath?: string;  // comprobante: ruta en la carpeta privada (la escribe solo el servidor)
+  receiptUrl?: string;   // comprobante de los primeros pedidos, cuando la carpeta era pública
   paymentMethod: string;
   // Factura con RUC (opcional)
   invoice?: { ruc: string; razonSocial: string };

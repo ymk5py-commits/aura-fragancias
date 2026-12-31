@@ -1,5 +1,5 @@
 // Supabase con carga 100% lazy (igual que antes con Firebase): el SDK solo se descarga cuando
-// alguien lo pide — en la práctica, en /admin y al confirmar una compra, subir un comprobante o
+// alguien lo pide — en la práctica, en /admin y al confirmar una compra o
 // enviar una reseña. La tienda pública recibe sus datos por SSR/ISR y no paga este JS.
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -85,13 +85,6 @@ export async function watch<T>(
     clearTimeout(timer);
     void sb.removeChannel(channel);
   };
-}
-
-/** Número aleatorio de 128 bits en hexadecimal (nombres de archivo imposibles de adivinar). */
-export function randomHex(bytes = 16): string {
-  const buf = new Uint8Array(bytes);
-  crypto.getRandomValues(buf);
-  return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** Identificador de 32 caracteres hex para filas creadas por el navegador (lo exige la política de pedidos). */

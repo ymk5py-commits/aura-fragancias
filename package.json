@@ -11,6 +11,7 @@
     "test:erp": "node --test scripts/test-erp.mjs",
     "test:stock": "node --test scripts/test-stock.mjs",
     "test:users": "node --test scripts/test-admin-users.mjs",
+    "test:receipts": "node --test scripts/test-receipts.mjs",
     "test:roles": "node --test scripts/test-staff-roles.mjs",
     "test:whatsapp": "npm --prefix functions test",
     "test:gift-cards": "node --test scripts/test-gift-cards.mjs",

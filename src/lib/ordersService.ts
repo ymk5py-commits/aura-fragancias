@@ -1,4 +1,5 @@
-import { getSupabase, isSupabaseConfigured, newRowId, randomHex, toError, watch } from './supabase';
+import { RECEIPTS_BUCKET, RECEIPT_ORDER_HEADER } from './receipts';
+import { getSupabase, isSupabaseConfigured, newRowId, toError, watch } from './supabase';
 import { orderFromRow, orderToRow, type Row } from './supabaseMap';
 import { Order, OrderStatus } from '../types';
 
@@ -7,29 +8,46 @@ export function newOrderId(): string {
   return `AURA-${Date.now().toString(36).toUpperCase()}`;
 }
 
-export const MAX_RECEIPT_BYTES = 5 * 1024 * 1024; // 5 MB
-export const RECEIPT_ACCEPT = 'image/*,application/pdf';
+/** Un celular con mala señal puede tardar en mandar 5 MB; más que esto, mejor por WhatsApp. */
+const RECEIPT_TIMEOUT_MS = 90_000;
 
-/** Valida el comprobante antes de subirlo. Devuelve null si está OK. */
-export function validateReceipt(file: File): string | null {
-  const okType = file.type.startsWith('image/') || file.type === 'application/pdf';
-  if (!okType) return 'El comprobante debe ser una imagen o un PDF.';
-  if (file.size > MAX_RECEIPT_BYTES) return 'El archivo supera los 5 MB. Probá con una foto más liviana.';
-  return null;
+/** Manda el comprobante de un pedido ya guardado. El servidor lo revisa; si no pasa, el error dice por qué. */
+export async function uploadReceipt(file: File, orderRowId: string): Promise<void> {
+  const res = await fetch('/api/receipt', {
+    method: 'POST',
+    headers: { 'Content-Type': file.type || 'application/octet-stream', [RECEIPT_ORDER_HEADER]: orderRowId },
+    body: file,
+    signal: AbortSignal.timeout(RECEIPT_TIMEOUT_MS),
+  });
+  if (res.ok) return;
+  const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  throw new ReceiptRejected(body?.error || 'No se pudo subir el comprobante.', res.status);
 }
 
-/**
- * Sube el comprobante y devuelve su URL pública. El nombre lleva 128 bits aleatorios: la URL no se
- * puede adivinar (hace el papel del token de las URLs de descarga de Firebase) y la política del
- * bucket exige un nombre de al menos 20 caracteres.
- */
-export async function uploadReceipt(file: File, orderId: string): Promise<string> {
+/** El servidor contestó que no: el mensaje está escrito para el cliente. */
+export class ReceiptRejected extends Error {
+  readonly code: string;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ReceiptRejected';
+    this.code = `HTTP ${status}`;
+  }
+}
+
+/** Direcciones temporales (1 hora) para las miniaturas del panel. Solo las obtiene una administradora. */
+export async function receiptThumbs(paths: string[]): Promise<Record<string, string>> {
   const sb = await getSupabase();
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-60);
-  const path = `${orderId}-${Date.now()}-${randomHex(16)}-${safeName}`;
-  const { error } = await sb.storage.from('comprobantes').upload(path, file, { contentType: file.type, upsert: false });
-  if (error) throw toError(error, 'No se pudo subir el comprobante');
-  return sb.storage.from('comprobantes').getPublicUrl(path).data.publicUrl;
+  const { data, error } = await sb.storage.from(RECEIPTS_BUCKET).createSignedUrls(paths, 3600);
+  if (error) throw toError(error, 'No se pudieron leer los comprobantes');
+  return Object.fromEntries(data.flatMap((d) => (d.path && d.signedUrl ? [[d.path, d.signedUrl]] : [])));
+}
+
+/** Dirección de 1 minuto que baja el comprobante como archivo, sin abrirlo en el navegador. */
+export async function receiptDownloadUrl(path: string, fileName: string): Promise<string> {
+  const sb = await getSupabase();
+  const { data, error } = await sb.storage.from(RECEIPTS_BUCKET).createSignedUrl(path, 60, { download: fileName });
+  if (error) throw toError(error, 'No se pudo abrir el comprobante');
+  return data.signedUrl;
 }
 
 /** Guarda el pedido. Devuelve el id de la fila (lo genera el navegador: el visitante no puede leer pedidos). */

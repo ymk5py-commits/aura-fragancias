@@ -19,7 +19,7 @@ function resolveRelative(dir, name) {
 export function loadTs(file) {
   const abs = path.resolve(file);
   if (cache.has(abs)) return cache.get(abs).exports;
-  const output = ts.transpileModule(readFileSync(abs, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const output = ts.transpileModule(readFileSync(abs, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
   const mod = { exports: {} };
   cache.set(abs, mod);
   const req = (name) => (name.startsWith('.') ? loadTs(resolveRelative(path.dirname(abs), name)) : nodeRequire(name));

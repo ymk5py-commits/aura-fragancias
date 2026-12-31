@@ -5,7 +5,7 @@ import type { Order } from '../types';
 import { INITIAL_COSTS, paraguayDate, validateSale, type Sale, type SaleSize } from './sales';
 import { INITIAL_RECIPE, cashFlowOf, validateCashOpening, validateRecipe, withFixedSizes, validateExpense, type CashOpening, type CostRecipe, type Expense } from './erp';
 import type { ImportRow } from './erpImport';
-import { salesSince, validateStockMove, type StockMove, type StockSale } from './stock';
+import { salesSince, validateStockMove, type StockMove, type StockMoveView, type StockSale } from './stock';
 
 export async function loadImportSnapshot() {
   const [sb, { parseSnapshot }] = await Promise.all([getSupabase(), import('./erpImport')]);
@@ -161,6 +161,15 @@ export async function saveSale(sale: Sale) {
   await adminCall('save-sale', { sale });
 }
 
+/** Borra solo la versión que se está viendo: si otra persona la cambió, el servidor avisa. Queda una copia interna. */
+export async function deleteSale(sale: Sale) {
+  await adminCall('delete-sale', { id: sale.id, updatedAt: sale.updatedAt });
+}
+
+export async function deleteExpense(expense: Expense) {
+  await adminCall('delete-expense', { id: expense.id, updatedAt: expense.updatedAt });
+}
+
 /** Movimientos de stock y las ventas desde la base vigente, y al menos las de los últimos 30 días: con eso `stockRows` calcula lo que queda y `lowStock` lo que hay que reponer. */
 export async function subscribeStock(callback: (stock: { moves: StockMove[]; sales: StockSale[] }) => void, onError: (error: Error) => void) {
   return watch<{ moves: StockMove[]; sales: StockSale[] }>(
@@ -180,6 +189,16 @@ export async function subscribeStock(callback: (stock: { moves: StockMove[]; sal
 export async function saveStockMoves(moves: StockMove[]) {
   for (const move of moves) { const error = validateStockMove(move); if (error) throw new Error(error); }
   await adminCall('stock-moves', { moves });
+}
+
+const moveView = ({ kind, ml, notes }: StockMoveView): StockMoveView => ({ kind, ml, notes });
+
+export async function editStockMove(move: StockMove, changes: StockMoveView) {
+  await adminCall('edit-stock-move', { id: move.id, was: moveView(move), ...moveView(changes) });
+}
+
+export async function deleteStockMove(move: StockMove) {
+  await adminCall('delete-stock-move', { id: move.id, was: moveView(move) });
 }
 
 /** Confirma y registra en una sola transacción (en el servidor). El ID del pedido evita duplicados. */

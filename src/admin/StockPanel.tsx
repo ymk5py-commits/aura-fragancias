@@ -4,9 +4,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ClipboardCheck, Loader2, PackageOpen, Search } from 'lucide-react';
 import type { Perfume } from '../types';
 import { paraguayDate, type SaleSize } from '../lib/sales';
-import { MAX_COUNT_AGE_MS, MAX_STOCK_ML, bottles, lowReason, lowStock, parseMl, saleValues, stockRows, stockTotals, validateStockMove, type LowStock, type StockKind, type StockMove, type StockRow } from '../lib/stock';
+import { MAX_COUNT_AGE_MS, MAX_STOCK_ML, bottles, lowReason, lowStock, parseMl, saleValues, stockRows, stockTotals, validateStockMove, type LowStock, type StockKind, type StockMove, type StockMoveView, type StockRow } from '../lib/stock';
 import { inputClass, money, primaryClass, secondaryClass } from './ErpForms';
 import LowStockAlert from './LowStockAlert';
+import StockHistory from './StockHistory';
 import { useStock, type SubscribeStock } from './useStock';
 
 const ml = (n: number) => `${n.toLocaleString('es-PY')} ml`;
@@ -72,7 +73,7 @@ function MoveForm({ draft, busy, error, onChange, onSubmit, onClose }: { draft: 
   </form>;
 }
 
-export default function StockPanel({ products, costPerMl, prices, readOnly = false, initialFilter = 'todos', subscribe, onSave }: {
+export default function StockPanel({ products, costPerMl, prices, readOnly = false, initialFilter = 'todos', subscribe, onSave, onEditMove, onDeleteMove }: {
   products: Pick<Perfume, 'code' | 'name' | 'visible'>[];
   /** Costo del líquido por ml, de la receta de Costos. */
   costPerMl: number;
@@ -83,6 +84,8 @@ export default function StockPanel({ products, costPerMl, prices, readOnly = fal
   /** Con qué filtro se abre: desde el aviso de Resumen, solo lo que hay que reponer. */
   initialFilter?: Filter;
   subscribe: SubscribeStock; onSave: (moves: StockMove[]) => Promise<void>;
+  /** Corregir o borrar lo ya cargado. */
+  onEditMove: (move: StockMove, changes: StockMoveView) => Promise<void>; onDeleteMove: (move: StockMove) => Promise<void>;
 }) {
   const [error, setError] = useState(''); const [message, setMessage] = useState('');
   const [query, setQuery] = useState(''); const [filter, setFilter] = useState<Filter>(initialFilter);
@@ -148,6 +151,14 @@ export default function StockPanel({ products, costPerMl, prices, readOnly = fal
     catch (e) { setMoveError(e instanceof Error ? e.message : 'No se pudo guardar el movimiento.'); }
     finally { setMoveBusy(false); setSaved((n) => n + 1); } // también si falló: pudo guardarse y perderse la respuesta
   };
+  // Al terminar se vuelve a leer, también si falló: pudo guardarse y perderse la respuesta, o haberlo cambiado otra persona.
+  const editMoveSaved = async (target: StockMove, changes: StockMoveView) => {
+    try { await onEditMove(target, changes); setMessage(`Movimiento de ${target.code} corregido.`); } finally { setSaved((n) => n + 1); }
+  };
+  const deleteMoveSaved = async (target: StockMove) => {
+    try { await onDeleteMove(target); setMessage(`Movimiento de ${target.code} borrado.`); } finally { setSaved((n) => n + 1); }
+  };
+  const history = (code: string) => <StockHistory code={code} data={data!} onEdit={editMoveSaved} onDelete={deleteMoveSaved} />;
   const startCount = () => { setCounts({}); setMove(null); setMessage(''); setError(''); };
 
   if (loadError && !data) return <div role="alert" className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-800 flex gap-2"><AlertCircle size={18} className="shrink-0" />No se pudo cargar el stock. {loadError}</div>;
@@ -161,7 +172,7 @@ export default function StockPanel({ products, costPerMl, prices, readOnly = fal
   ];
   return <div className="space-y-5">
     <div className="flex flex-col sm:flex-row gap-3 justify-between sm:items-center">
-      <div><h3 className="font-luxury text-xl font-semibold">Stock por código</h3><p className="max-w-2xl text-xs leading-relaxed text-zinc-500 mt-1">Baja con cada venta de Caja posterior al último conteo; los testers no descuentan. Sin stock, la venta no se guarda. Anular una de esas ventas devuelve los mililitros.{!readOnly && ' Si cambia una venta anterior al conteo, corregilo con «Entrada / salida».'}</p></div>
+      <div><h3 className="font-luxury text-xl font-semibold">Stock por código</h3><p className="max-w-2xl text-xs leading-relaxed text-zinc-500 mt-1">Baja con cada venta de Caja posterior al último conteo; los testers no descuentan. Sin stock, la venta no se guarda. Anular una de esas ventas devuelve los mililitros.{!readOnly && ' Si cambia una venta anterior al conteo, corregilo con «Cargar o corregir».'}</p></div>
       {!readOnly && !counting && <button type="button" disabled={moveBusy} className={`${primaryClass} shrink-0`} onClick={startCount}><ClipboardCheck size={15} />Cargar conteo</button>}
     </div>
     {message && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 flex justify-between gap-3">{message}<button type="button" onClick={() => setMessage('')} aria-label="Cerrar aviso">×</button></div>}
@@ -195,14 +206,14 @@ export default function StockPanel({ products, costPerMl, prices, readOnly = fal
     </form> : <div className="rounded-xl border border-zinc-200 bg-white overflow-x-auto">
       <table className="hidden sm:table w-full text-left text-xs"><thead className="bg-zinc-50 text-zinc-500 text-[11px]"><tr><th className="py-3 pl-4 pr-2 font-semibold">Código</th><th className="px-2 py-3 font-semibold">Fragancia</th><th className="px-2 py-3 font-semibold text-right">Stock</th>{readOnly ? <><th className="px-4 py-3 font-semibold text-right">Vendido desde el conteo</th><th className="px-4 py-3 font-semibold">Último conteo</th></> : <><th className="px-2 py-3 font-semibold text-right whitespace-nowrap">Al costo</th>{values.map(({ size }) => <th key={size} className="px-2 py-3 font-semibold text-right whitespace-nowrap">En {sizeLabel(size)}</th>)}<th className="py-3 pl-2 pr-3"><span className="sr-only">Acciones</span></th></>}</tr></thead>
         <tbody>{visible.map((row) => <React.Fragment key={row.code}>
-          <tr className={`border-t border-zinc-100 ${low.has(row.code) ? 'bg-red-50' : 'hover:bg-zinc-50'}`}><td className="py-3 pl-4 pr-2 font-semibold whitespace-nowrap">{row.code}</td><td className="px-2 py-3">{row.name || <span className="text-zinc-500">Fuera del catálogo</span>}<LowTag low={low.get(row.code)} /></td><td className="px-2 py-3 text-right text-sm font-semibold tabular-nums whitespace-nowrap"><Level row={row} readOnly={readOnly} low={low.get(row.code)} />{!readOnly && row.ml !== null && <span className="mt-0.5 block text-[11px] font-normal text-zinc-500">{row.soldMl > 0 ? `vendido: ${ml(row.soldMl)}` : row.countedAt ? `al ${countedOn(row)}` : 'sin ventas'}</span>}</td>{readOnly ? <><td className="px-4 py-3 text-right tabular-nums whitespace-nowrap text-zinc-500">{row.ml === null ? '—' : ml(row.soldMl)}</td><td className="px-4 py-3 whitespace-nowrap text-zinc-500">{countedOn(row)}</td></> : <><td className="px-2 py-3 text-right tabular-nums whitespace-nowrap text-zinc-500">{row.value === null ? '—' : money(row.value)}</td>{values.map(({ size, price }) => <td key={size} className="px-2 py-3 text-right tabular-nums whitespace-nowrap">{row.ml === null ? <span className="text-zinc-500">—</span> : <><span className={bottles(row.ml, size) ? 'font-semibold' : 'text-zinc-500'}>{money(bottles(row.ml, size) * price)}</span><span className="mt-0.5 block text-[11px] text-zinc-500">{units(bottles(row.ml, size))}</span></>}</td>)}<td className="py-2 pl-2 pr-3 text-right"><button type="button" aria-expanded={move?.code === row.code} aria-label={`Entrada o salida de ${row.code}`} className={`${secondaryClass} whitespace-nowrap !px-2.5`} disabled={moveBusy} onClick={() => toggleMove(row.code)}>Entrada / salida</button></td></>}</tr>
-          {move?.code === row.code && <tr><td colSpan={readOnly ? 5 : 5 + values.length} className="px-4 pb-4"><MoveForm draft={move} busy={moveBusy} error={moveError} onChange={editMove} onSubmit={saveMove} onClose={() => setMove(null)} /></td></tr>}
+          <tr className={`border-t border-zinc-100 ${low.has(row.code) ? 'bg-red-50' : 'hover:bg-zinc-50'}`}><td className="py-3 pl-4 pr-2 font-semibold whitespace-nowrap">{row.code}</td><td className="px-2 py-3">{row.name || <span className="text-zinc-500">Fuera del catálogo</span>}<LowTag low={low.get(row.code)} /></td><td className="px-2 py-3 text-right text-sm font-semibold tabular-nums whitespace-nowrap"><Level row={row} readOnly={readOnly} low={low.get(row.code)} />{!readOnly && row.ml !== null && <span className="mt-0.5 block text-[11px] font-normal text-zinc-500">{row.soldMl > 0 ? `vendido: ${ml(row.soldMl)}` : row.countedAt ? `al ${countedOn(row)}` : 'sin ventas'}</span>}</td>{readOnly ? <><td className="px-4 py-3 text-right tabular-nums whitespace-nowrap text-zinc-500">{row.ml === null ? '—' : ml(row.soldMl)}</td><td className="px-4 py-3 whitespace-nowrap text-zinc-500">{countedOn(row)}</td></> : <><td className="px-2 py-3 text-right tabular-nums whitespace-nowrap text-zinc-500">{row.value === null ? '—' : money(row.value)}</td>{values.map(({ size, price }) => <td key={size} className="px-2 py-3 text-right tabular-nums whitespace-nowrap">{row.ml === null ? <span className="text-zinc-500">—</span> : <><span className={bottles(row.ml, size) ? 'font-semibold' : 'text-zinc-500'}>{money(bottles(row.ml, size) * price)}</span><span className="mt-0.5 block text-[11px] text-zinc-500">{units(bottles(row.ml, size))}</span></>}</td>)}<td className="py-2 pl-2 pr-3 text-right"><button type="button" aria-expanded={move?.code === row.code} aria-label={`Cargar o corregir ${row.code}`} className={`${secondaryClass} whitespace-nowrap !px-2.5`} disabled={moveBusy} onClick={() => toggleMove(row.code)}>Cargar o corregir</button></td></>}</tr>
+          {move?.code === row.code && <tr><td colSpan={readOnly ? 5 : 5 + values.length} className="px-4 pb-4"><MoveForm draft={move} busy={moveBusy} error={moveError} onChange={editMove} onSubmit={saveMove} onClose={() => setMove(null)} />{history(row.code)}</td></tr>}
         </React.Fragment>)}</tbody></table>
       <ul className="sm:hidden divide-y divide-zinc-100">{visible.map((row) => <li key={row.code} className={`px-4 py-3.5 ${low.has(row.code) ? 'bg-red-50' : ''}`}>
         <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-semibold">{row.name || 'Fuera del catálogo'}</p><p className="mt-0.5 text-[11px] text-zinc-500">{row.code} · {row.countedAt ? `contado el ${countedOn(row)}` : row.ml === null ? 'nunca contado' : 'sin conteo'}</p><LowTag low={low.get(row.code)} /></div><p className="shrink-0 text-right text-sm font-semibold tabular-nums whitespace-nowrap"><Level row={row} readOnly={readOnly} low={low.get(row.code)} /></p></div>
-        {!readOnly && <div className="mt-2 flex items-center justify-between gap-3 text-[11px] text-zinc-500"><span className="tabular-nums">{row.value === null ? 'Sin valorizar' : `Al costo: ${money(row.value)}`}</span><button type="button" aria-expanded={move?.code === row.code} aria-label={`Entrada o salida de ${row.code}`} className="min-h-11 font-semibold text-zinc-700 underline" disabled={moveBusy} onClick={() => toggleMove(row.code)}>Entrada / salida</button></div>}
+        {!readOnly && <div className="mt-2 flex items-center justify-between gap-3 text-[11px] text-zinc-500"><span className="tabular-nums">{row.value === null ? 'Sin valorizar' : `Al costo: ${money(row.value)}`}</span><button type="button" aria-expanded={move?.code === row.code} aria-label={`Cargar o corregir ${row.code}`} className="min-h-11 font-semibold text-zinc-700 underline" disabled={moveBusy} onClick={() => toggleMove(row.code)}>Cargar o corregir</button></div>}
         {(row.ml ?? 0) > 0 && values.length > 0 && <dl aria-label={`Valor de venta de ${row.code}`} className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] tabular-nums">{values.map(({ size, price }) => <div key={size} className="flex flex-wrap justify-between gap-x-2"><dt className="text-zinc-500">{sizeLabel(size)} × {bottles(row.ml, size).toLocaleString('es-PY')}</dt><dd className="font-semibold text-zinc-700">{money(bottles(row.ml, size) * price)}</dd></div>)}</dl>}
-        {move?.code === row.code && <MoveForm draft={move} busy={moveBusy} error={moveError} onChange={editMove} onSubmit={saveMove} onClose={() => setMove(null)} />}
+        {move?.code === row.code && <><MoveForm draft={move} busy={moveBusy} error={moveError} onChange={editMove} onSubmit={saveMove} onClose={() => setMove(null)} />{history(row.code)}</>}
       </li>)}</ul>
       {visible.length === 0 && <p className="px-5 py-12 text-center text-sm text-zinc-500">{filter === 'reponer' && !text ? 'No hay perfumes para reponer.' : 'No hay coincidencias. Probá con otro nombre, código o filtro.'}</p>}
     </div>}

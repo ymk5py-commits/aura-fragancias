@@ -8,8 +8,8 @@ import { giftCardEntries, isGiftCard, newGiftCard, orderAmounts, validateGiftCar
 import { INITIAL_COSTS, enforceSaleCosts, orderToSale, paraguayDate, saleTotals, validateSale, type Sale, type SaleSize } from '../sales';
 import { recipeCost, recipeSizes, validateCashOpening, validateExpense, validateRecipe, type CashOpening, type CostRecipe, type Expense } from '../erp';
 import type { ImportRow } from '../erpImport';
-import { MAX_STOCK_MOVES, saleStock, stockCode, stockIssue, validateStockMove, type StockMove } from '../stock';
-import { giftCardFromRow, orderFromRow, saleFromRow, snakeifyObject, type Row } from '../supabaseMap';
+import { MAX_STOCK_MOVES, saleStock, stockCode, stockIssue, validateStockMove, type StockMove, type StockMoveView } from '../stock';
+import { giftCardFromRow, orderFromRow, saleFromRow, snakeifyObject, stockMoveFromRow, type Row } from '../supabaseMap';
 import { readStock } from './stockLevels';
 
 const JSON_COLUMNS = new Set(['items', 'costs', 'recipe', 'invoice', 'pagopar_payment']);
@@ -207,6 +207,7 @@ export async function saveSale(client: PoolClient, input: { sale: Sale }) {
   await lock(client, `sale:${sale.id}`);
   const previous = await sameVersion(client, 'sales', sale.id, sale.updatedAt);
   if (previous.exists && !previous.same) throw new Error('Esta venta cambió en otra ventana. Cerrá el formulario y volvé a abrirla para editar.');
+  if (!previous.exists && sale.updatedAt) throw new Error('Esta venta se borró en otra ventana. Cerrá el formulario.');
   if (!previous.exists && sale.sourceOrderId) throw new Error('Registrá el pedido web desde la bandeja de pedidos confirmados.');
   const prevSale = previous.row ? saleFromRow(previous.row) : null;
   const protectedSale = enforceSaleCosts(sale, prevSale, await costsFor(client));
@@ -226,9 +227,48 @@ export async function saveExpense(client: PoolClient, input: { expense: Expense 
   await lock(client, `expense:${expense.id}`);
   const previous = await sameVersion(client, 'expenses', expense.id, expense.updatedAt);
   if (previous.exists && !previous.same) throw new Error('El gasto cambió en otra ventana. Volvé a abrirlo para editar.');
+  if (!previous.exists && expense.updatedAt) throw new Error('Este gasto se borró en otra ventana. Cerrá el formulario.');
   const row = expenseToRow(expense);
   if (previous.exists) await updateRow(client, 'expenses', 'id', expense.id, row, true);
   else await insertRow(client, 'expenses', { id: expense.id, ...row });
+}
+
+/** Copia de cómo estaba algo antes de borrarlo o corregirlo, con la cuenta que lo hizo. El panel no la muestra. */
+async function keepCopy(client: PoolClient, entity: 'venta' | 'gasto' | 'stock', action: 'borrar' | 'editar', table: 'sales' | 'expenses' | 'stock_moves', id: string, actor?: string) {
+  if (!actor) throw new Error('No se pudo identificar la cuenta. Volvé a iniciar sesión.');
+  await client.query(
+    `insert into public.erp_history (entity, action, record_id, before, changed_by) select $1, $2, r.id, to_jsonb(r), $3 from public.${table} r where r.id = $4`,
+    [entity, action, actor, id],
+  );
+}
+
+interface DeleteInput { id: string; updatedAt?: unknown }
+
+/** Repetir el borrado no falla: puede haberse perdido la respuesta. */
+export async function deleteSale(client: PoolClient, input: DeleteInput, actor?: string) {
+  const { id, updatedAt } = input;
+  if (typeof id !== 'string' || !SAFE_ID.test(id)) throw new Error('Venta inválida.');
+  await lock(client, `sale:${id}`);
+  const { exists, same, row } = await sameVersion(client, 'sales', id, updatedAt);
+  if (!exists) return;
+  if (!same) throw new Error('Esta venta cambió en otra ventana. Revisala antes de borrarla.');
+  if (row!.source_order_id) {
+    const order = (await client.query('select order_id, status from public.orders where id = $1', [row!.source_order_id])).rows[0];
+    if (order && order.status !== 'cancelado') throw new Error(`Esta venta es del pedido web ${order.order_id}. Primero cancelalo en Pedidos y después borrala.`);
+  }
+  await keepCopy(client, 'venta', 'borrar', 'sales', id, actor);
+  await client.query('delete from public.sales where id = $1', [id]);
+}
+
+export async function deleteExpense(client: PoolClient, input: DeleteInput, actor?: string) {
+  const { id, updatedAt } = input;
+  if (typeof id !== 'string' || !SAFE_ID.test(id)) throw new Error('Gasto inválido.');
+  await lock(client, `expense:${id}`);
+  const { exists, same } = await sameVersion(client, 'expenses', id, updatedAt);
+  if (!exists) return;
+  if (!same) throw new Error('El gasto cambió en otra ventana. Revisalo antes de borrarlo.');
+  await keepCopy(client, 'gasto', 'borrar', 'expenses', id, actor);
+  await client.query('delete from public.expenses where id = $1', [id]);
 }
 
 export async function saveCostRecipe(client: PoolClient, input: { recipe: CostRecipe }) {
@@ -290,7 +330,37 @@ export async function saveStockMoves(client: PoolClient, input: { moves: StockMo
   return { created };
 }
 
-/** Importación reanudable: crea solamente IDs de origen nuevos y nunca pisa una venta editada. */
+/** El movimiento como está guardado, bloqueado. Falla si no es el que se veía en pantalla; null si ya no existe. */
+async function lockedMove(client: PoolClient, id: string, was: StockMoveView): Promise<StockMove | null> {
+  if (typeof id !== 'string' || !SAFE_ID.test(id)) throw new Error('Movimiento de stock inválido.');
+  await lock(client, 'stock'); // no se cruza con una venta que está controlando el stock
+  const row = (await client.query('select * from public.stock_moves where id = $1 for update', [id])).rows[0];
+  if (!row) return null;
+  const move = stockMoveFromRow(row);
+  if (move.kind !== was?.kind || move.ml !== was?.ml || move.notes !== was?.notes) throw new Error('Este movimiento cambió en otra ventana. Revisalo de nuevo.');
+  return move;
+}
+
+/** Corrige los mililitros, la nota o si fue entrada o salida. Conserva el código y la hora: definen qué ventas descuentan. */
+export async function editStockMove(client: PoolClient, input: StockMoveView & { id: string; was: StockMoveView }, actor?: string) {
+  const { id, was, kind, ml } = input;
+  const move = await lockedMove(client, id, was);
+  if (!move) throw new Error('Este movimiento se borró en otra ventana.');
+  if ((kind === 'conteo') !== (move.kind === 'conteo')) throw new Error('Un conteo no se puede pasar a entrada o salida. Borralo y cargá el movimiento.');
+  const notes = String(input.notes ?? '').trim();
+  const error = validateStockMove({ id, code: move.code, kind, ml, notes });
+  if (error) throw new Error(error);
+  await keepCopy(client, 'stock', 'editar', 'stock_moves', id, actor);
+  await client.query('update public.stock_moves set kind = $1, ml = $2, notes = $3 where id = $4', [kind, ml, notes, id]);
+}
+
+export async function deleteStockMove(client: PoolClient, input: { id: string; was: StockMoveView }, actor?: string) {
+  if (!(await lockedMove(client, input.id, input.was))) return;
+  await keepCopy(client, 'stock', 'borrar', 'stock_moves', input.id, actor);
+  await client.query('delete from public.stock_moves where id = $1', [input.id]);
+}
+
+/** Importación reanudable: crea solamente IDs de origen nuevos, nunca pisa una venta editada ni trae de vuelta lo borrado. */
 export async function importLedger(client: PoolClient, input: { rows: ImportRow[] }) {
   const { rows } = input;
   if (!Array.isArray(rows) || !rows.length || rows.length > 200) throw new Error('Seleccioná entre 1 y 200 registros por tanda.');
@@ -303,8 +373,10 @@ export async function importLedger(client: PoolClient, input: { rows: ImportRow[
     const error = row.kind === 'sale' ? validateSale(row.record as Sale) : validateExpense(row.record as Expense);
     if (error) throw new Error(error);
   }
+  const deleted = new Set((await client.query("select record_id from public.erp_history where action = 'borrar' and record_id = any($1)", [[...keys]])).rows.map((row) => String(row.record_id)));
   let created = 0;
   for (const row of rows) {
+    if (deleted.has(row.key)) continue;
     const record = row.record as Sale & Expense;
     const fields = row.kind === 'sale' ? saleToRow(record) : expenseToRow(record);
     created += await insertRow(client, row.kind === 'sale' ? 'sales' : 'expenses', { id: row.key, ...fields }, 'on conflict (id) do nothing');
@@ -318,10 +390,14 @@ export const ADMIN_OPERATIONS = {
   'redeem-gift-card': redeemGiftCard,
   'save-sale': saveSale,
   'save-expense': saveExpense,
+  'delete-sale': deleteSale,
+  'delete-expense': deleteExpense,
   'cost-recipe': saveCostRecipe,
   'cash-opening': saveCashOpening,
   'import-ledger': importLedger,
   'stock-moves': saveStockMoves,
+  'edit-stock-move': editStockMove,
+  'delete-stock-move': deleteStockMove,
 } as const;
 
 export type AdminOperation = keyof typeof ADMIN_OPERATIONS;

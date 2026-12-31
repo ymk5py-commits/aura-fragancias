@@ -1,7 +1,7 @@
 /* ============================================================
    POST /api/admin/<operación>
    Operaciones del panel que necesitan una transacción (confirmar pedido,
-   canjear Gift Card, guardar venta/gasto, importar historial). Solo admins
+   canjear Gift Card, guardar o borrar venta/gasto, importar historial). Solo admins
    de Supabase: se verifica el token y el rol en el servidor.
    ============================================================ */
 
@@ -17,11 +17,11 @@ export const maxDuration = 60;
 
 const MAX_BODY = 4 * 1024 * 1024;
 /** Operaciones que cambian lo que queda de algún código: la tienda vuelve a leer el stock. */
-const STOCK_OPERATIONS = ['save-sale', 'confirm-order', 'cancel-order', 'stock-moves', 'import-ledger'];
+const STOCK_OPERATIONS = ['save-sale', 'delete-sale', 'confirm-order', 'cancel-order', 'stock-moves', 'edit-stock-move', 'delete-stock-move', 'import-ledger'];
 
 export async function POST(request: Request, { params }: { params: Promise<{ op: string }> }) {
   const { op } = await params;
-  const run = (ADMIN_OPERATIONS as Record<string, (client: PoolClient, input: never) => Promise<unknown>>)[op];
+  const run = (ADMIN_OPERATIONS as Record<string, (client: PoolClient, input: never, actor: string) => Promise<unknown>>)[op];
   if (!Object.hasOwn(ADMIN_OPERATIONS, op) || !run) return Response.json({ error: 'Operación desconocida.' }, { status: 404 });
   try {
     const staff = await requireStaff(request);
@@ -35,7 +35,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ op:
       return Response.json({ error: 'Solicitud inválida.' }, { status: 400 });
     }
     if (!input || typeof input !== 'object') return Response.json({ error: 'Solicitud inválida.' }, { status: 400 });
-    const result = await transaction((client) => run(client, input as never));
+    const result = await transaction((client) => run(client, input as never, staff.id));
     if (STOCK_OPERATIONS.includes(op)) revalidateTag('stock', { expire: 0 });
     return Response.json({ ok: true, result: result ?? null });
   } catch (error) {

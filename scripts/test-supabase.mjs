@@ -81,6 +81,7 @@ before(async () => {
   await db.query(readFileSync('supabase/migrations/006_ventas_pendientes.sql', 'utf8'));
   await db.query(readFileSync('supabase/migrations/007_stock.sql', 'utf8'));
   await db.query(readFileSync('supabase/migrations/008_stock_decimales.sql', 'utf8'));
+  await db.query(readFileSync('supabase/migrations/009_borrar_y_corregir.sql', 'utf8'));
   await db.query("insert into public.products (id, code, name, visible) values ('A01','A01','Visible',true), ('H01','H01','Oculto',false)");
   await db.query("insert into public.settings (id, data) values ('site', '{\"price30\":70000}')");
 });
@@ -299,11 +300,13 @@ test('stock: administradoras y Caja leen, nadie escribe directo y sin login no s
   assert.equal((await user((c) => c.query('select * from public.stock_moves'))).rows.length, 0);
   await assert.rejects(anon((c) => c.query('select * from public.stock_moves')), /permission denied/);
 });
-test('stock: el servidor agrega movimientos pero no puede cambiarlos ni borrarlos', async () => {
+test('stock: el servidor corrige y borra movimientos, pero no les cambia el código ni la fecha', async () => {
   const server = (sql) => as('aura_server', {}, (c) => c.query(sql));
   assert.equal((await server("insert into public.stock_moves (id, code, kind, ml) values ('S', 'A01', 'entrada', 5)")).rowCount, 1);
-  await assert.rejects(server('update public.stock_moves set ml = 1'), /permission denied/);
-  await assert.rejects(server('delete from public.stock_moves'), /permission denied/);
+  assert.ok((await server("update public.stock_moves set ml = 1, kind = 'salida', notes = 'x'")).rowCount > 0);
+  assert.ok((await server('delete from public.stock_moves')).rowCount > 0);
+  await assert.rejects(server("update public.stock_moves set code = 'H01'"), /permission denied/);
+  await assert.rejects(server('update public.stock_moves set created_at = now()'), /permission denied/);
 });
 test('stock: repetir el envío no duplica, normaliza el código y la hora la pone la base', async () => {
   const entrada = { id: 'STOCK-e1', code: ' a01 ', kind: 'entrada', ml: 500, notes: ' preparé ', createdAt: '2020-01-01T00:00:00Z' };
@@ -549,6 +552,107 @@ test('importación: reanuda una importación interrumpida sin duplicar lo ya car
   const result = await run('importLedger', { rows });
   assert.equal(result.created, 5);
   assert.equal(result.skipped, 20);
+});
+
+// ================================================================= borrar y corregir
+const ANA = '00000000-0000-0000-0000-0000000000aa';
+const borrar = (name, input) => transaction((client) => ops[name](client, input, ANA));
+const copia = (id) => one('select entity, action, before, changed_by from public.erp_history where record_id = $1 order by id desc limit 1', [id]);
+const gastoAsClient = async (id) => loadTs('src/lib/supabaseMap.ts').expenseFromRow((await one('select to_jsonb(e) as j from public.expenses e where id = $1', [id])).j);
+const movimiento = async (id) => { const { stockMoveFromRow } = loadTs('src/lib/supabaseMap.ts'); return stockMoveFromRow((await one('select to_jsonb(m) as j from public.stock_moves m where id = $1', [id])).j); };
+
+test('borrar: un gasto mal cargado sale de la caja y queda una copia con quién lo borró', async () => {
+  await run('saveExpense', { expense: { ...gasto, id: 'mal-cargado', amount: 999000 } });
+  const guardado = await gastoAsClient('mal-cargado');
+  await borrar('deleteExpense', { id: 'mal-cargado', updatedAt: guardado.updatedAt });
+  assert.equal(await count('expenses', "id = 'mal-cargado'"), 0);
+  const c = await copia('mal-cargado');
+  assert.deepEqual([c.entity, c.action, c.before.amount, c.changed_by], ['gasto', 'borrar', 999000, ANA]);
+  await borrar('deleteExpense', { id: 'mal-cargado', updatedAt: guardado.updatedAt });
+  assert.equal(await count('erp_history', "record_id = 'mal-cargado'"), 1, 'repetirlo no falla ni duplica la copia');
+});
+test('borrar: no borra lo que cambió en otra ventana, ni sin decir qué versión se vio', async () => {
+  await run('saveExpense', { expense: { ...gasto, id: 'editado-antes' } });
+  const viejo = await gastoAsClient('editado-antes');
+  await run('saveExpense', { expense: { ...viejo, amount: 5000 } });
+  await assert.rejects(borrar('deleteExpense', { id: 'editado-antes', updatedAt: viejo.updatedAt }), /otra ventana/);
+  await assert.rejects(borrar('deleteExpense', { id: 'editado-antes' }), /otra ventana/);
+  await assert.rejects(borrar('deleteExpense', { id: 'malo; drop' }), /inválido/);
+  for (const op of ['deleteSale', 'deleteExpense', 'deleteStockMove']) await assert.rejects(borrar(op, {}), /inválid/, op);
+  const vigente = await gastoAsClient('editado-antes');
+  await assert.rejects(transaction((client) => ops.deleteExpense(client, { id: 'editado-antes', updatedAt: vigente.updatedAt })), /cuenta/, 'sin saber quién borra, no borra');
+  assert.equal(await count('expenses', "id = 'editado-antes'"), 1);
+});
+test('borrar: editar algo que otra persona borró avisa y no lo vuelve a crear', async () => {
+  await run('saveExpense', { expense: { ...gasto, id: 'fantasma' } });
+  await run('saveSale', { sale: { ...venta, id: 'fantasma-v' } });
+  const [g, v] = [await gastoAsClient('fantasma'), await saleAsClient('fantasma-v')];
+  await borrar('deleteExpense', { id: 'fantasma', updatedAt: g.updatedAt });
+  await borrar('deleteSale', { id: 'fantasma-v', updatedAt: v.updatedAt });
+  await assert.rejects(run('saveExpense', { expense: { ...g, notes: 'x' } }), /borró/);
+  await assert.rejects(run('saveSale', { sale: { ...v, notes: 'x' } }), /borró/);
+  assert.equal(await count('expenses', "id = 'fantasma'") + await count('sales', "id = 'fantasma-v'"), 0);
+});
+test('borrar: una venta devuelve sus mililitros al stock', async () => {
+  const { readStock } = loadTs('src/lib/server/stockLevels.ts'); const { stockRows } = loadTs('src/lib/stock.ts');
+  const nivel = async () => { const s = await readStock(db, ['B01']); return stockRows({ products: [], ...s, costPerMl: 0 })[0].ml; };
+  await db.query("insert into public.stock_moves (id, code, kind, ml, created_at) values ('B01-c', 'B01', 'conteo', 100, '2026-10-01T12:00:00Z')");
+  await run('saveSale', { sale: { ...venta, id: 'b-venta', items: [{ ...venta.items[0], code: 'B01' }] } });
+  assert.equal(await nivel(), 70);
+  await borrar('deleteSale', { id: 'b-venta', updatedAt: (await saleAsClient('b-venta')).updatedAt });
+  assert.equal(await nivel(), 100); assert.equal((await copia('b-venta')).entity, 'venta');
+});
+test('borrar: la venta de un pedido web se borra recién cuando el pedido está cancelado', async () => {
+  await insert(db, 'orders', { id: 'webborrar', ...pedido, order_id: 'AURA-BORRAR' });
+  await run('confirmOrderAndRecordSale', { orderId: 'webborrar' });
+  const pagada = await saleAsClient('web_webborrar');
+  await assert.rejects(borrar('deleteSale', { id: 'web_webborrar', updatedAt: pagada.updatedAt }), /AURA-BORRAR.*cancel/i);
+  await run('cancelOrderAndSale', { orderId: 'webborrar' });
+  await borrar('deleteSale', { id: 'web_webborrar', updatedAt: (await saleAsClient('web_webborrar')).updatedAt });
+  assert.equal(await count('sales', "id = 'web_webborrar'"), 0);
+});
+test('borrar: volver a importar el historial no trae de vuelta lo borrado', async () => {
+  const rows = [{ key: 'sheet_aura_borrar_1_1_0', kind: 'expense', record: { ...gasto, id: 'sheet_aura_borrar_1_1_0' }, errors: [] }];
+  await run('importLedger', { rows });
+  await borrar('deleteExpense', { id: rows[0].key, updatedAt: (await gastoAsClient(rows[0].key)).updatedAt });
+  const otra = await run('importLedger', { rows });
+  assert.deepEqual([otra.created, otra.skipped, await count('expenses', `id = '${rows[0].key}'`)], [0, 1, 0]);
+});
+test('stock: corregir un movimiento guarda cómo estaba, conserva su hora y no pisa otro cambio', async () => {
+  await run('saveStockMoves', { moves: [{ ...conteo, id: 'M-1', kind: 'entrada', ml: 5000, notes: 'lote' }] });
+  const was = await movimiento('M-1');
+  await borrar('editStockMove', { id: 'M-1', was, kind: 'salida', ml: 500.5, notes: ' muestras ' });
+  const now = await movimiento('M-1');
+  assert.deepEqual([now.kind, now.ml, now.notes, now.createdAt], ['salida', 500.5, 'muestras', was.createdAt]);
+  const c = await copia('M-1'); assert.deepEqual([c.entity, c.action, Number(c.before.ml), c.before.kind], ['stock', 'editar', 5000, 'entrada']);
+  await assert.rejects(borrar('editStockMove', { id: 'M-1', was, kind: 'entrada', ml: 1, notes: '' }), /otra ventana/);
+  await assert.rejects(borrar('deleteStockMove', { id: 'M-1', was }), /otra ventana/);
+  assert.equal((await movimiento('M-1')).ml, 500.5);
+});
+test('stock: un conteo se corrige pero no se convierte en entrada, ni una entrada en conteo; valida las cantidades', async () => {
+  await run('saveStockMoves', { moves: [{ ...conteo, id: 'M-2', ml: 80 }] }); await run('saveStockMoves', { moves: [{ ...conteo, id: 'M-3', kind: 'entrada', ml: 80 }] });
+  const [c, e] = [await movimiento('M-2'), await movimiento('M-3')];
+  await assert.rejects(borrar('editStockMove', { id: 'M-2', was: c, kind: 'entrada', ml: 80, notes: '' }), /conteo/);
+  await assert.rejects(borrar('editStockMove', { id: 'M-3', was: e, kind: 'conteo', ml: 80, notes: '' }), /conteo/);
+  await assert.rejects(borrar('editStockMove', { id: 'M-2', was: c, kind: 'conteo', ml: -1, notes: '' }), /mililitros/);
+  await assert.rejects(borrar('editStockMove', { id: 'M-3', was: e, kind: 'entrada', ml: 0, notes: '' }), /cuántos/);
+  await borrar('editStockMove', { id: 'M-2', was: c, kind: 'conteo', ml: 0, notes: '' });
+  assert.equal((await movimiento('M-2')).ml, 0);
+});
+test('stock: borrar un movimiento lo saca y deja copia; repetirlo no falla; uno que no existe no se edita', async () => {
+  await run('saveStockMoves', { moves: [{ ...conteo, id: 'M-4', kind: 'entrada', ml: 33 }] });
+  const was = await movimiento('M-4');
+  await borrar('deleteStockMove', { id: 'M-4', was }); await borrar('deleteStockMove', { id: 'M-4', was });
+  assert.equal(await count('stock_moves', "id = 'M-4'"), 0); assert.equal(await count('erp_history', "record_id = 'M-4'"), 1);
+  await assert.rejects(borrar('editStockMove', { id: 'M-4', was, kind: 'entrada', ml: 1, notes: '' }), /borró/);
+});
+test('borrar: la copia no se ve desde el navegador y el servidor no la puede cambiar', async () => {
+  for (const rol of [anon, user, caja, admin]) await assert.rejects(rol((c) => c.query('select * from public.erp_history')), /permission denied/);
+  const server = (sql) => as('aura_server', {}, (c) => c.query(sql));
+  assert.ok((await server('select * from public.erp_history')).rowCount > 0);
+  assert.equal((await server("insert into public.erp_history (entity, action, record_id, before, changed_by) values ('gasto', 'borrar', 'x', '{}', 'y')")).rowCount, 1);
+  await assert.rejects(server("update public.erp_history set changed_by = 'z'"), /permission denied/);
+  await assert.rejects(server('delete from public.erp_history'), /permission denied/);
 });
 
 // ================================================================= Gift Cards

@@ -379,3 +379,18 @@ test('reponer: el motivo se explica en palabras', () => {
   assert.equal(texto({ daysLeft: 75 }), 'No llega a un frasco de 50 ml');
   assert.equal(texto({}), 'No llega a un frasco de 50 ml');
 });
+
+test('corregir: cuánto queda si se cambia o se borra un movimiento, antes de guardarlo', () => {
+  const moves = [
+    move({ id: 'viejo', ml: 200, createdAt: '2026-12-01T15:00:00Z' }),
+    move({ id: 'nuevo', ml: 500, createdAt: '2026-12-10T15:00:00Z' }),
+    move({ id: 'lote', kind: 'entrada', ml: 1000, createdAt: '2026-12-12T15:00:00Z' }),
+  ];
+  const ventas = [sold({ id: 'a', date: '2026-12-05', createdAt: '2026-12-05T14:00:00Z' }), sold({ id: 'b' })];
+  const sin = (id) => stock.levelOf('CC001', moves.filter((m) => m.id !== id), ventas);
+  assert.equal(stock.levelOf('CC001', moves, ventas), 500 + 1000 - 30);
+  assert.equal(sin('lote'), 470);
+  assert.equal(sin('nuevo'), 200 + 1000 - 60, 'vuelve a valer el conteo anterior, con lo vendido desde entonces');
+  assert.equal(sin('viejo'), 1470, 'un conteo ya reemplazado no cambia nada');
+  assert.equal(stock.levelOf('CC001', [], ventas), null);
+});

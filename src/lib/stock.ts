@@ -20,6 +20,8 @@ export interface StockMove {
   /** Solo al enviar un conteo: hace cuántos milisegundos se anotó. Lo vendido desde ese momento se descuenta. */
   ageMs?: number;
 }
+/** Lo que se puede corregir de un movimiento ya guardado. */
+export type StockMoveView = Pick<StockMove, 'kind' | 'ml' | 'notes'>;
 export const MAX_STOCK_ML = 1_000_000;
 export const MAX_COUNT_AGE_MS = 24 * 60 * 60 * 1000;
 export const MAX_STOCK_MOVES = 500;
@@ -137,6 +139,12 @@ export function stockRows({ products, moves, sales, costPerMl }: {
     const ml = base ? roundMl(base.ml + (moved.get(code) ?? 0) - soldMl) : null;
     return { code, name: names.get(code) ?? '', ml, soldMl, countedAt: base?.countedAt ?? null, value: ml === null ? null : Math.round(Math.max(0, ml) * costPerMl) };
   });
+}
+
+/** Lo que queda de un código con estos movimientos y ventas. Sirve para mostrar un cambio antes de guardarlo. */
+export function levelOf(code: string, moves: StockMove[], sales: StockSale[]): number | null {
+  const own = moves.filter((move) => stockCode(move.code) === code);
+  return stockRows({ products: [], moves: own, sales, costPerMl: 0 })[0]?.ml ?? null;
 }
 
 /** Un código en negativo es un conteo por corregir: no achica el total. */

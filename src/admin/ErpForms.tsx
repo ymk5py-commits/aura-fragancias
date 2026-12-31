@@ -56,7 +56,9 @@ function SaleStockNote({ line }: { line: SaleStockLine }) {
   return <p className="text-xs text-zinc-500 tabular-nums">Stock: {formatMl(line.available)}. {line.deducts ? `Quedan ${formatMl(line.after)} con esta venta.` : 'No descuenta: la venta es anterior al conteo, que ya la incluye.'}</p>;
 }
 
-export function SaleForm({ initial, products, costs, prices, stock = null, stockError = false, pendingSizes = [], onSave, onClose }: {
+export const dangerClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-red-300 bg-white px-4 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50';
+
+export function SaleForm({ initial, products, costs, prices, stock = null, stockError = false, pendingSizes = [], onSave, onDelete, onClose }: {
   initial: Sale; products: Perfume[]; costs: Record<SaleSize, number>; prices: Record<SaleSize, number>;
   /** Stock para avisar mientras se carga; null mientras se lee o si no se pudo leer. */
   stock?: StockData | null;
@@ -64,7 +66,9 @@ export function SaleForm({ initial, products, costs, prices, stock = null, stock
   stockError?: boolean;
   /** Presentaciones creadas en Costos a las que todavía les falta cargar el packaging. */
   pendingSizes?: SaleSize[];
-  onSave: (sale: Sale) => Promise<void>; onClose: () => void;
+  onSave: (sale: Sale) => Promise<void>;
+  /** Pide confirmación y borra; false si se arrepintió. Sin esto no se ofrece borrar. */
+  onDelete?: (sale: Sale) => Promise<boolean>; onClose: () => void;
 }) {
   const [sale, setSale] = useState<Sale>(() => ({ ...initial, items: initial.items.map((item, i) => ({ ...item, lineId: saleLineId(item, i) })) }));
   const [busy, setBusy] = useState(false);
@@ -87,6 +91,12 @@ export function SaleForm({ initial, products, costs, prices, stock = null, stock
     setBusy(true); setError('');
     try { await onSave(data); onClose(); }
     catch (e) { setError(e instanceof Error ? e.message : 'No se pudo guardar la venta.'); }
+    finally { setBusy(false); }
+  };
+  const remove = async () => {
+    setBusy(true); setError('');
+    try { if (await onDelete!(initial)) onClose(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'No se pudo borrar la venta.'); }
     finally { setBusy(false); }
   };
   return <Modal title={initial.updatedAt ? 'Editar venta' : 'Registrar venta'} close={onClose} busy={busy}>
@@ -138,12 +148,12 @@ export function SaleForm({ initial, products, costs, prices, stock = null, stock
         <p className="col-span-2 text-[11px] text-white/50">Productos − descuento − costo + delivery cobrado − delivery real − comisiones. Los gastos operativos se descuentan en el resumen.</p>
       </section>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 sm:-mx-7 sm:-mb-7 flex items-center justify-end gap-3 border-t border-zinc-200 bg-zinc-50/95 px-5 sm:px-7 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur [&>button]:flex-1 sm:[&>button]:flex-none"><p className="mr-auto hidden min-[400px]:block text-xs text-zinc-500 tabular-nums">Total <strong className="block text-sm text-zinc-900">{money(totals.total)}</strong></p><button type="button" disabled={busy} onClick={onClose} className={secondaryClass}>Cancelar</button><button disabled={busy} className={primaryClass}>{busy && <Loader2 size={15} className="animate-spin" />} {busy ? 'Guardando…' : 'Guardar venta'}</button></div>
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 sm:-mx-7 sm:-mb-7 flex items-center justify-end gap-3 border-t border-zinc-200 bg-zinc-50/95 px-5 sm:px-7 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur [&>button]:flex-1 sm:[&>button]:flex-none"><p className={`mr-auto hidden text-xs text-zinc-500 tabular-nums ${onDelete && initial.updatedAt ? 'sm:block' : 'min-[400px]:block'}`}>Total <strong className="block text-sm text-zinc-900">{money(totals.total)}</strong></p>{onDelete && initial.updatedAt && <button type="button" disabled={busy} onClick={remove} className={dangerClass}><Trash2 size={15} />Borrar</button>}<button type="button" disabled={busy} onClick={onClose} className={secondaryClass}>Cancelar</button><button disabled={busy} className={primaryClass}>{busy && <Loader2 size={15} className="animate-spin" />} {busy ? 'Guardando…' : 'Guardar venta'}</button></div>
     </form>
   </Modal>;
 }
 
-export function ExpenseForm({ initial, onSave, onClose }: { initial: Expense; onSave: (expense: Expense) => Promise<void>; onClose: () => void }) {
+export function ExpenseForm({ initial, onSave, onDelete, onClose }: { initial: Expense; onSave: (expense: Expense) => Promise<void>; onDelete?: (expense: Expense) => Promise<boolean>; onClose: () => void }) {
   const [expense, setExpense] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -154,6 +164,12 @@ export function ExpenseForm({ initial, onSave, onClose }: { initial: Expense; on
     setBusy(true); setError('');
     try { await onSave(expense); onClose(); }
     catch (e) { setError(e instanceof Error ? e.message : 'No se pudo guardar el gasto.'); }
+    finally { setBusy(false); }
+  };
+  const remove = async () => {
+    setBusy(true); setError('');
+    try { if (await onDelete!(initial)) onClose(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'No se pudo borrar el gasto.'); }
     finally { setBusy(false); }
   };
   return <Modal title={initial.updatedAt ? 'Editar gasto' : 'Registrar gasto'} close={onClose} busy={busy}>
@@ -172,7 +188,7 @@ export function ExpenseForm({ initial, onSave, onClose }: { initial: Expense; on
       <datalist id="erp-expense-categories">{['Publicidad', 'Celular / Internet', 'Movilidad', 'Impuestos', 'Insumos', 'Envases', 'Packaging', 'Equipamiento', 'Dividendos', 'Otros'].map((c) => <option key={c}>{c}</option>)}</datalist>
       <p className="bg-amber-50 rounded-lg p-3 text-xs text-amber-800">Los gastos operativos reducen la ganancia del período. Las compras de mercadería, inversiones y retiros se registran por separado en el flujo de caja, para no descontar dos veces el costo de los perfumes.</p>
       {error && <p role="alert" className="text-sm text-red-700 bg-red-50 p-3 rounded-lg">{error}</p>}
-      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 sm:-mx-7 sm:-mb-7 flex items-center justify-end gap-3 border-t border-zinc-200 bg-zinc-50/95 px-5 sm:px-7 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur [&>button]:flex-1 sm:[&>button]:flex-none"><button type="button" className={secondaryClass} disabled={busy} onClick={onClose}>Cancelar</button><button className={primaryClass} disabled={busy}>{busy && <Loader2 size={15} className="animate-spin" />} Guardar gasto</button></div>
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 sm:-mx-7 sm:-mb-7 flex items-center justify-end gap-3 border-t border-zinc-200 bg-zinc-50/95 px-5 sm:px-7 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur [&>button]:flex-1 sm:[&>button]:flex-none">{onDelete && initial.updatedAt && <button type="button" disabled={busy} onClick={remove} className={dangerClass}><Trash2 size={15} />Borrar</button>}<button type="button" className={secondaryClass} disabled={busy} onClick={onClose}>Cancelar</button><button className={primaryClass} disabled={busy}>{busy && <Loader2 size={15} className="animate-spin" />} Guardar gasto</button></div>
     </form>
   </Modal>;
 }

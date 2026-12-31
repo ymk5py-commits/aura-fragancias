@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { ArrowRight, ArrowUpRight, Instagram, Facebook, MessageCircle, Music2 as Tiktok } from 'lucide-react';
-import { INSTAGRAM_URL, FACEBOOK_URL, TIKTOK_URL, CATALOG_URL } from '../constants';
+import { INSTAGRAM_URL, FACEBOOK_URL, TIKTOK_URL, CATALOGS } from '../constants';
 import { useSettings } from '../context/SettingsContext';
 
 const collections = [
@@ -38,10 +38,14 @@ const Footer: React.FC = () => {
                 </Link>
               ))}
             </div>
-            <a href={CATALOG_URL} target="_blank" rel="noopener noreferrer" className="mt-6 inline-flex min-h-11 items-center gap-2 self-start border-b border-aura-gold/55 text-[10px] font-bold uppercase tracking-[0.17em] text-aura-gold-soft transition-colors hover:text-white">
-              Ver catálogo completo
-              <ArrowUpRight size={14} />
-            </a>
+            <div className="mt-6 flex flex-wrap gap-x-8 gap-y-2">
+              {CATALOGS.map(({ label, href }) => (
+                <a key={href} href={href} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center gap-2 border-b border-aura-gold/55 text-sm font-semibold text-aura-gold-soft transition-colors hover:text-white">
+                  {label} (PDF)
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </a>
+              ))}
+            </div>
           </div>
         </div>
 

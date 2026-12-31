@@ -5,7 +5,11 @@ export const WHATSAPP_NUMBER = "595994414986";
 export const INSTAGRAM_URL = "https://www.instagram.com/aura_fraganciaspy/";
 export const FACEBOOK_URL = "https://www.facebook.com/aurafraganciaspy";
 export const TIKTOK_URL = "https://www.tiktok.com/@aura_fraganciaspy";
-export const CATALOG_URL = "https://drive.google.com/file/d/1W9KvpiZubUwsYwUvXCcGFdFBL1aAy5OM/view?usp=drive_link";
+/** Catálogos en PDF (public/catalogo). Son una foto del día: al cambiar precios o perfumes hay que volver a generarlos. */
+export const CATALOGS = [
+  { label: 'Catálogo de mujer', href: '/catalogo/aura-catalogo-mujer.pdf' },
+  { label: 'Catálogo de hombre', href: '/catalogo/aura-catalogo-hombre.pdf' },
+];
 export const BRAND_NAME = "ÄURA";
 // Banners servidos desde el propio dominio (public/banners) — nunca hotlinkear
 // a dominios de terceros: dependencia frágil y LCP externo.

@@ -2,10 +2,10 @@ import { adminCall } from './adminApi';
 import { getSupabase, toError, watch } from './supabase';
 import { expenseFromRow, saleFromRow, stockMoveFromRow, type Row } from './supabaseMap';
 import type { Order } from '../types';
-import { INITIAL_COSTS, validateSale, type Sale, type SaleSize } from './sales';
+import { INITIAL_COSTS, paraguayDate, validateSale, type Sale, type SaleSize } from './sales';
 import { INITIAL_RECIPE, cashFlowOf, validateCashOpening, validateRecipe, withFixedSizes, validateExpense, type CashOpening, type CostRecipe, type Expense } from './erp';
 import type { ImportRow } from './erpImport';
-import { stockSince, validateStockMove, type StockMove, type StockSale } from './stock';
+import { salesSince, validateStockMove, type StockMove, type StockSale } from './stock';
 
 export async function loadImportSnapshot() {
   const [sb, { parseSnapshot }] = await Promise.all([getSupabase(), import('./erpImport')]);
@@ -161,13 +161,13 @@ export async function saveSale(sale: Sale) {
   await adminCall('save-sale', { sale });
 }
 
-/** Movimientos de stock y las ventas posteriores a la base vigente: con eso `stockRows` calcula lo que queda. */
+/** Movimientos de stock y las ventas desde la base vigente, y al menos las de los últimos 30 días: con eso `stockRows` calcula lo que queda y `lowStock` lo que hay que reponer. */
 export async function subscribeStock(callback: (stock: { moves: StockMove[]; sales: StockSale[] }) => void, onError: (error: Error) => void) {
   return watch<{ moves: StockMove[]; sales: StockSale[] }>(
     ['stock_moves', 'sales'],
     async (sb) => {
       const moves = (await allRows<Row>((start) => sb.from('stock_moves').select('*').order('created_at').order('id').range(start, start + PAGE - 1))).map(stockMoveFromRow);
-      const since = stockSince(moves);
+      const since = salesSince(moves, paraguayDate());
       const sales = since ? await allRows<Row>((start) => sb.from('sales').select('id,date,status,items,created_at')
         .gte('date', since).order('id').range(start, start + PAGE - 1)) : [];
       return { data: { moves, sales: sales.map(saleFromRow) }, error: null };

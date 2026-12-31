@@ -307,3 +307,75 @@ test('tienda: si la presentación elegida no tiene stock se ofrece la más grand
   assert.equal(sizeInStock({ soldOut: sizes }, sizes, '30 ML'), '30 ML');
   assert.equal(isSoldOut({}, '30 ML'), false); assert.equal(isSoldOut({ soldOut: ['30 ML'] }, '30 ML'), true);
 });
+
+// Para reponer: menos de un frasco de 50 ml, o menos de lo que se vende en los 21 días que macera un lote nuevo.
+const HOY = '2026-12-31';
+const contado = (code, ml) => move({ code, ml, createdAt: '2026-12-30T15:00:00Z' });
+const vendido = (code, date, quantity = 1, fields = {}) => sold({ id: `${code}-${date}-${quantity}`, date, createdAt: `${date}T14:00:00Z`, items: [item({ code, size: '10 ML', quantity })], ...fields });
+const reponer = (moves, list = [], catalogo = products) =>
+  stock.lowStock({ rows: stock.stockRows({ products: catalogo, moves, sales: list, costPerMl: 0 }), products: catalogo, sales: list, today: HOY });
+const codigos = (list) => list.map((low) => low.code);
+
+test('reponer: avisa cuando no queda ni un frasco de 50 ml, aunque no se venda', () => {
+  assert.deepEqual(codigos(reponer([contado('CC001', 49.9), contado('DD040', 50)])), ['CC001']);
+  const [low] = reponer([contado('CC001', 49.9)]);
+  assert.equal(low.ml, 49.9); assert.equal(low.daysLeft, null, 'sin ventas no se inventa para cuántos días alcanza');
+});
+
+test('reponer: avisa antes si a ese ritmo se termina en menos de 21 días', () => {
+  // 270 ml en 30 días son 9 ml por día: 189 ml alcanzan justo para 21 días.
+  const ventas = [vendido('CC001', '2026-12-10', 27)];
+  assert.deepEqual(codigos(reponer([contado('CC001', 189)], ventas)), []);
+  const [low] = reponer([contado('CC001', 105.1)], ventas);
+  assert.equal(low.daysLeft, 11); assert.equal(low.recentMl, 270);
+});
+
+test('reponer: el ritmo es el de los últimos 30 días, sin ventas anuladas ni testers', () => {
+  const nivel = [contado('CC001', 60)];
+  assert.deepEqual(codigos(reponer(nivel, [vendido('CC001', '2026-12-02', 10)])), ['CC001'], 'el día 30 cuenta');
+  assert.deepEqual(codigos(reponer(nivel, [vendido('CC001', '2026-12-01', 10)])), [], 'el día 31 ya no');
+  assert.deepEqual(codigos(reponer(nivel, [vendido('CC001', '2026-12-20', 10, { status: 'anulada' })])), []);
+  assert.deepEqual(codigos(reponer(nivel, [vendido('CC001', '2026-12-20', 10, { items: [item({ size: 'TESTER', quantity: 90 })] })])), []);
+});
+
+test('reponer: una venta con fecha adelantada no cambia el ritmo', () => {
+  assert.deepEqual(codigos(reponer([contado('CC001', 300)], [vendido('CC001', '2027-01-15', 20)])), []);
+});
+
+test('reponer: en cero y en negativo también avisa; lo que nunca se contó, no', () => {
+  const lista = reponer([contado('CC001', 0), contado('DD040', 10)], [vendido('DD040', '2026-12-31', 2)]);
+  assert.deepEqual(codigos(lista), ['DD040', 'CC001'], 'primero lo que menos tiene');
+  assert.equal(lista[0].ml, -10); assert.equal(lista[0].daysLeft, 0);
+  assert.equal(lista[1].daysLeft, null);
+});
+
+test('reponer: no pide reponer un perfume oculto ni uno que ya no está en el catálogo', () => {
+  const catalogo = [{ code: 'CC001', name: 'Uno', visible: false }, { code: 'DD040', name: 'Dos', visible: true }];
+  assert.deepEqual(codigos(reponer([contado('CC001', 5), contado('DD040', 5), contado('ZZ999', 5)], [], catalogo)), ['DD040']);
+});
+
+test('reponer: ordena por urgencia: lo agotado, después lo que se termina antes y al final lo que casi no se vende', () => {
+  const catalogo = ['A1', 'A2', 'A3', 'A4', 'A5'].map((code) => ({ code, name: code }));
+  const moves = [contado('A1', 20), contado('A2', 100), contado('A3', 0), contado('A4', 40), contado('A5', 30)];
+  const ventas = [vendido('A2', '2026-12-15', 30), vendido('A4', '2026-12-15', 30)];
+  assert.deepEqual(codigos(reponer(moves, ventas, catalogo)), ['A3', 'A4', 'A2', 'A1', 'A5']);
+});
+
+test('reponer: las ventas se leen desde hace 30 días aunque el conteo sea de ayer, y eso no cambia el stock', () => {
+  const moves = [contado('CC001', 100)];
+  assert.equal(stock.salesSince(moves, HOY), '2026-12-02');
+  assert.equal(stock.salesSince([move({ createdAt: '2026-11-05T15:00:00Z' })], HOY), '2026-11-05', 'un conteo más viejo manda');
+  assert.equal(stock.salesSince([], HOY), null);
+  assert.equal(level(moves, [vendido('CC001', '2026-12-10', 5)]).ml, 100);
+});
+
+test('reponer: el motivo se explica en palabras', () => {
+  const texto = (fields) => stock.lowReason({ code: 'CC001', name: 'Uno', ml: 40, recentMl: 0, daysLeft: null, ...fields });
+  assert.equal(texto({ ml: 0 }), 'Se terminó');
+  assert.equal(texto({ ml: -10, daysLeft: 0 }), 'En negativo, hay que contarlo');
+  assert.equal(texto({ daysLeft: 11 }), 'Alcanza para unos 11 días');
+  assert.equal(texto({ daysLeft: 1 }), 'Alcanza para 1 día');
+  assert.equal(texto({ daysLeft: 0 }), 'No alcanza para un día');
+  assert.equal(texto({ daysLeft: 75 }), 'No llega a un frasco de 50 ml');
+  assert.equal(texto({}), 'No llega a un frasco de 50 ml');
+});

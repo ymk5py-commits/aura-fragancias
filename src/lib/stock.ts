@@ -83,6 +83,23 @@ export function stockSince(moves: StockMove[]): string | null {
   return days[0] ?? null;
 }
 
+/** Con cuántos días de ventas se mide el ritmo de cada código. */
+export const PACE_DAYS = 30;
+
+/** Primer día del ritmo: hoy también cuenta. */
+function paceSince(today: string) {
+  const day = new Date(`${today}T12:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - (PACE_DAYS - 1));
+  return day.toISOString().slice(0, 10);
+}
+
+/** Fecha desde la que el panel lee ventas: alcanza para descontar el stock y para medir el ritmo. Null si no hay stock cargado. */
+export function salesSince(moves: StockMove[], today: string): string | null {
+  const since = stockSince(moves);
+  const pace = paceSince(today);
+  return since && (since < pace ? since : pace);
+}
+
 /**
  * ¿La venta salió después de la base? Manda la fecha de la venta; en el mismo día, la hora en que se cargó.
  * Si coinciden hasta el milisegundo, descuenta: ante la duda no se vende de más.
@@ -131,6 +148,53 @@ export function stockTotals(rows: StockRow[]) {
     missing: rows.filter((row) => row.ml === null).length,
     negative: rows.filter((row) => (row.ml ?? 0) < 0).length,
   };
+}
+
+/** Menos que esto ya no da un frasco de 50 ml. */
+export const LOW_ML = 50;
+/** Lo que macera un lote nuevo antes de poder venderse. */
+export const RESTOCK_DAYS = 21;
+
+export interface LowStock {
+  code: string; name: string; ml: number;
+  /** Vendido en los últimos 30 días. */
+  recentMl: number;
+  /** Días que alcanza a ese ritmo. Null: no se vendió en esos días. */
+  daysLeft: number | null;
+}
+
+/**
+ * Perfumes para reponer, del más urgente al menos: quedan menos de 50 ml, o menos de lo que se vende mientras
+ * macera un lote nuevo. Solo los que están a la venta y ya se contaron.
+ */
+export function lowStock({ rows, products, sales, today }: {
+  rows: StockRow[]; products: Pick<Perfume, 'code' | 'visible'>[]; sales: StockSale[]; today: string;
+}): LowStock[] {
+  const onSale = new Set(products.filter((product) => product.visible !== false).map((product) => stockCode(product.code)));
+  const since = paceSince(today);
+  const recent = new Map<string, number>();
+  for (const sale of sales) {
+    if (sale.date < since || sale.date > today) continue;
+    for (const [code, ml] of saleMl(sale)) recent.set(code, (recent.get(code) ?? 0) + ml);
+  }
+  const low: LowStock[] = [];
+  for (const { code, name, ml } of rows) {
+    if (ml === null || !onSale.has(code)) continue;
+    const recentMl = recent.get(code) ?? 0;
+    if (ml >= LOW_ML && ml * PACE_DAYS >= recentMl * RESTOCK_DAYS) continue;
+    low.push({ code, name, ml, recentMl, daysLeft: recentMl ? Math.floor((Math.max(0, ml) * PACE_DAYS) / recentMl) : null });
+  }
+  const urgency = ({ ml, daysLeft }: LowStock) => (ml <= 0 ? -1 : daysLeft ?? Infinity);
+  return low.sort((a, b) => (urgency(a) === urgency(b) ? a.ml - b.ml : urgency(a) - urgency(b)));
+}
+
+/** Por qué hay que reponerlo, para mostrarlo tal cual. */
+export function lowReason({ ml, daysLeft }: LowStock) {
+  if (ml < 0) return 'En negativo, hay que contarlo';
+  if (ml === 0) return 'Se terminó';
+  if (daysLeft === null || daysLeft >= RESTOCK_DAYS) return `No llega a un frasco de ${LOW_ML} ml`;
+  if (daysLeft === 0) return 'No alcanza para un día';
+  return daysLeft === 1 ? 'Alcanza para 1 día' : `Alcanza para unos ${daysLeft} días`;
 }
 
 /** Mililitros que lleva una venta de cada código. Los testers no llevan; una venta anulada, tampoco. */

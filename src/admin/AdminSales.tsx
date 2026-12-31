@@ -8,10 +8,11 @@ import type { Perfume } from '../types';
 import { INITIAL_COSTS, markPaid, paraguayDate, saleTotals, salesCsv, type Sale, type SaleSize } from '../lib/sales';
 import { EXPENSE_TYPES, INITIAL_RECIPE, cashBalance, erpSummary, expensesCsv, packagingMissing, recipeSizes, type CashOpening, type CostRecipe, type Expense } from '../lib/erp';
 import { saveSale, saveExpense, saveCostRecipe, saveCashOpening, subscribeCashFlow, subscribeCashOpening, subscribePendingSales, subscribeSalePayments, subscribeSales, subscribeExpenses, subscribeSaleConfiguration, importLedger, loadImportSnapshot, saveStockMoves, subscribeStock } from '../lib/salesService';
-import { liquidCostPerMl, type StockMove } from '../lib/stock';
+import { liquidCostPerMl, lowStock, stockRows, type StockMove } from '../lib/stock';
 import { CostForm, ExpenseForm, SaleForm, inputClass, money, primaryClass, secondaryClass } from './ErpForms';
 import AdminConversions from './AdminConversions';
 import AdminImport from './AdminImport';
+import LowStockAlert from './LowStockAlert';
 import PendingSales from './PendingSales';
 import StockPanel from './StockPanel';
 import { useStock, type SubscribeStock } from './useStock';
@@ -36,7 +37,7 @@ export interface ErpPanelProps {
   payments?: Sale[];
   /** La receta de Costos ya se leyó: alcanza para valorizar el stock, sin esperar las ventas del mes. */
   configurationReady?: boolean;
-  /** Stock por código: se lee al abrir la sección o una venta. */
+  /** Stock por código: se lee en Resumen (para avisar qué reponer), al abrir la sección o una venta. */
   onSubscribeStock?: SubscribeStock;
   onSaveStock?: (moves: StockMove[]) => Promise<void>;
 }
@@ -85,6 +86,9 @@ export function ErpPanel(props: ErpPanelProps) {
   const pendingSizes = useMemo(() => sizes.filter((size) => packagingMissing(recipe, size)), [recipe, sizes]);
   const salePrices = useMemo(() => Object.fromEntries(sizes.map((size) => [size, prices[size] ?? 0])), [sizes, prices]);
   const saleFormStock = useStock(saleForm ? props.onSubscribeStock : undefined);
+  const [stockFilter, setStockFilter] = useState<'reponer' | undefined>();
+  const summaryStock = useStock(view === 'summary' ? props.onSubscribeStock : undefined);
+  const low = useMemo(() => summaryStock.data ? lowStock({ rows: stockRows({ products, ...summaryStock.data, costPerMl: 0 }), products, sales: summaryStock.data.sales, today: paraguayDate() }) : [], [products, summaryStock.data]);
   const text = query.toLocaleLowerCase().trim();
   const filteredSales = sales.filter((s) => status === 'todos' || s.status === status).filter((s) => !text || [s.customer, s.phone, s.id, s.sourceOrderCode, ...s.items.flatMap((i) => [i.code, i.name])].some((v) => v?.toLocaleLowerCase().includes(text)));
   const filteredExpenses = expenses.filter((e) => type === 'todos' || e.type === type).filter((e) => !text || [e.category, e.description, e.payee].some((v) => v.toLocaleLowerCase().includes(text)));
@@ -129,9 +133,12 @@ export function ErpPanel(props: ErpPanelProps) {
       <div><span className="text-[10px] uppercase tracking-[0.22em] font-semibold text-aura-gold-deep">Administración del negocio</span><h2 className="text-3xl font-luxury font-semibold mt-1">Caja Äura</h2><p className="text-xs text-zinc-500 mt-1">Ventas, gastos y resultados en un solo lugar.</p></div>
       <div className="flex flex-wrap items-end gap-2"><label><span className="block text-[10px] text-zinc-500 mb-1">Período</span><input aria-label="Período de caja" type="month" value={month} min="2020-01" max="2100-12" onChange={(e) => { if (e.target.value) setMonth(e.target.value); }} className={`${inputClass} min-w-[13rem] sm:min-w-0 sm:max-w-44`} /></label><button onClick={newExpense} disabled={loading || !!error} className={secondaryClass}><Plus size={15} /> Gasto</button><button onClick={newSale} disabled={loading || !!error} className={primaryClass}><Plus size={15} /> Nueva venta</button></div>
     </div>
-    <nav className="inline-flex max-w-full overflow-x-auto gap-1 rounded-xl bg-zinc-100 p-1" aria-label="Secciones de caja">{([{ id: 'summary', label: 'Resumen', icon: BarChart3 }, { id: 'sales', label: 'Ventas', icon: Wallet }, { id: 'expenses', label: 'Gastos', icon: Receipt }, ...(props.onSubscribeStock ? [{ id: 'stock' as const, label: 'Stock', icon: PackageOpen }] : []), ...(props.cajaOnly ? [] : [{ id: 'costs' as const, label: 'Costos', icon: FlaskConical }]), ...(props.onImport && !props.cajaOnly ? [{ id: 'import' as const, label: 'Historial', icon: Download }] : [])] as const).map((item) => <button key={item.id} onClick={() => { setView(item.id); setQuery(''); }} aria-current={view === item.id ? 'page' : undefined} className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 sm:px-4 py-2.5 text-xs font-semibold ${view === item.id ? 'bg-white text-aura-ink shadow-sm' : 'text-zinc-500 hover:text-zinc-800'}`}><item.icon size={15} className="hidden sm:block" />{item.label}</button>)}</nav>
+    <nav className="inline-flex max-w-full overflow-x-auto gap-1 rounded-xl bg-zinc-100 p-1" aria-label="Secciones de caja">{([{ id: 'summary', label: 'Resumen', icon: BarChart3 }, { id: 'sales', label: 'Ventas', icon: Wallet }, { id: 'expenses', label: 'Gastos', icon: Receipt }, ...(props.onSubscribeStock ? [{ id: 'stock' as const, label: 'Stock', icon: PackageOpen }] : []), ...(props.cajaOnly ? [] : [{ id: 'costs' as const, label: 'Costos', icon: FlaskConical }]), ...(props.onImport && !props.cajaOnly ? [{ id: 'import' as const, label: 'Historial', icon: Download }] : [])] as const).map((item) => <button key={item.id} onClick={() => { setView(item.id); setQuery(''); setStockFilter(undefined); }} aria-current={view === item.id ? 'page' : undefined} className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 sm:px-4 py-2.5 text-xs font-semibold ${view === item.id ? 'bg-white text-aura-ink shadow-sm' : 'text-zinc-500 hover:text-zinc-800'}`}><item.icon size={15} className="hidden sm:block" />{item.label}</button>)}</nav>
     {message && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 flex justify-between gap-3">{message}<button onClick={() => setMessage('')} aria-label="Cerrar aviso">×</button></div>}
     {error && <div role="alert" className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-800 flex gap-2"><AlertCircle size={18} className="shrink-0" />No se pudo cargar la caja. {error}</div>}
+    {/* El stock no depende del mes: el aviso queda a la vista mientras carga otro período. */}
+    {view === 'summary' && <LowStockAlert low={low} list action="Ver en Stock" onAction={() => { setStockFilter('reponer'); setView('stock'); }} />}
+    {view === 'summary' && summaryStock.error && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">No se pudo revisar qué perfumes hay que reponer. {summaryStock.error}</p>}
     {loading && !error && !(view === 'stock' && props.configurationReady) && <div className="flex items-center gap-2 text-sm text-zinc-500 py-12 justify-center"><Loader2 size={18} className="animate-spin" />Cargando caja…</div>}
     {!loading && !error && view === 'summary' && <>
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">{[
@@ -184,7 +191,7 @@ export function ErpPanel(props: ErpPanelProps) {
       {rows > 25 && <div className="flex justify-between items-center text-xs text-zinc-500"><span>Página {page} de {pages} · Exportar incluye todos los resultados</span><div className="flex gap-2"><button className={secondaryClass} disabled={page === 1} onClick={() => setPage(page - 1)}>Anterior</button><button className={secondaryClass} disabled={page >= pages} onClick={() => setPage(page + 1)}>Siguiente</button></div></div>}
     </>}
     {/* El stock no depende del mes: no se desarma mientras carga otro período ni si falla otra parte de la caja. */}
-    {props.configurationReady && view === 'stock' && props.onSubscribeStock && props.onSaveStock && <StockPanel products={products} costPerMl={liquidCostPerMl(recipe)} prices={salePrices} readOnly={props.cajaOnly} subscribe={props.onSubscribeStock} onSave={props.onSaveStock} />}
+    {props.configurationReady && view === 'stock' && props.onSubscribeStock && props.onSaveStock && <StockPanel initialFilter={stockFilter} products={products} costPerMl={liquidCostPerMl(recipe)} prices={salePrices} readOnly={props.cajaOnly} subscribe={props.onSubscribeStock} onSave={props.onSaveStock} />}
     {!loading && !error && view === 'costs' && !props.cajaOnly && <CostForm initial={recipe} onSave={props.onSaveRecipe} />}
     {!loading && !error && view === 'import' && props.onImport && !props.cajaOnly && <AdminImport products={products.map(p => ({ id: p.code, name: p.name }))} sizes={sizes} month={month} onImport={props.onImport} onLoadSnapshot={loadImportSnapshot} />}
     {saleForm && <SaleForm initial={saleForm} products={products} costs={costs} prices={prices} stock={saleFormStock.data} stockError={!!saleFormStock.error} pendingSizes={pendingSizes} onClose={() => setSaleForm(null)} onSave={(sale) => saveWithNotice('sale', sale)} />}

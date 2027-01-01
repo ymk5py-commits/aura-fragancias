@@ -411,6 +411,53 @@ test('stock: con las filas reales, vender descuenta y anular devuelve', async ()
 });
 
 
+// ----------------------------------------------------------------- botellas y bolsas
+const envase = (code, kind, ml, id = `STOCK-${code}-${kind}-${ml}`) => ({ id, code, kind, ml, notes: '' });
+/** Lo que quedaría de una botella o bolsa según lo guardado en la base. */
+const unidades = async (code) => {
+  const stock = loadTs('src/lib/stock.ts'); const { stockMoveFromRow } = loadTs('src/lib/supabaseMap.ts');
+  const moves = (await db.query('select to_jsonb(m) as j from public.stock_moves m')).rows.map((r) => stockMoveFromRow(r.j));
+  return stock.levelOf(code, moves, (await db.query('select to_jsonb(s) as j from public.sales s')).rows.map((r) => saleFromRow(r.j)));
+};
+test('envases: se cargan solo los de las presentaciones de Costos y en unidades enteras', async () => {
+  assert.equal((await run('saveStockMoves', { moves: [envase('BOTELLA-30', 'conteo', 10), envase(' bolsa-30 ', 'conteo', 6, 'STOCK-bolsa')] })).created, 2);
+  assert.equal((await one("select code from public.stock_moves where id = 'STOCK-bolsa'")).code, 'BOLSA-30');
+  await assert.rejects(run('saveStockMoves', { moves: [envase('BOTELLA-77', 'conteo', 10)] }), /No encontramos Botella de 77 ml/);
+  await assert.rejects(run('saveStockMoves', { moves: [envase('BOTELLA-0', 'conteo', 10)] }), /No encontramos BOTELLA-0/);
+  await assert.rejects(run('saveStockMoves', { moves: [envase('BOTELLA-30', 'entrada', 1.5, 'STOCK-medio')] }), /unidades enteras/);
+});
+test('envases: vender descuenta, editar y anular devuelven, y quedarse sin bolsas no frena la venta', async () => {
+  const { paraguayDate } = loadTs('src/lib/sales.ts');
+  await run('saveStockMoves', { moves: [envase('A01', 'entrada', 5000, 'STOCK-a01-envases')] });
+  const fila = { ...venta, id: 'env-venta', date: paraguayDate(), items: [{ ...venta.items[0], quantity: 7 }], collected: 490000 };
+  await run('saveSale', { sale: fila });
+  assert.equal(await unidades('BOTELLA-30'), 3); assert.equal(await unidades('BOLSA-30'), -1);
+  await run('saveSale', { sale: { ...(await saleAsClient('env-venta')), items: [{ ...venta.items[0], quantity: 2, lineId: 'legacy_0' }], collected: 140000 } });
+  assert.equal(await unidades('BOTELLA-30'), 8);
+  await run('saveSale', { sale: { ...(await saleAsClient('env-venta')), status: 'anulada' } });
+  assert.equal(await unidades('BOTELLA-30'), 10); assert.equal(await unidades('BOLSA-30'), 6);
+});
+test('envases: se corrigen y se borran como cualquier movimiento, y queda la copia', async () => {
+  const was = { kind: 'conteo', ml: 10, notes: '' }; const id = 'STOCK-BOTELLA-30-conteo-10';
+  const actor = (name, input) => transaction((client) => ops[name](client, input, 'ana'));
+  await assert.rejects(actor('editStockMove', { id, was, kind: 'conteo', ml: 9.5, notes: '' }), /unidades enteras/);
+  await actor('editStockMove', { id, was, kind: 'conteo', ml: 12, notes: '' });
+  assert.equal(await unidades('BOTELLA-30'), 12);
+  await actor('deleteStockMove', { id, was: { ...was, ml: 12 } });
+  assert.equal(await unidades('BOTELLA-30'), null);
+  assert.equal(await count('erp_history', 'record_id = $1', [id]), 2);
+});
+test('envases: cargarlos antes que los perfumes no bloquea las ventas ni deja la tienda sin stock', async () => {
+  const { paraguayDate } = loadTs('src/lib/sales.ts'); const { stockByCode } = loadTs('src/lib/server/stockLevels.ts');
+  await assert.rejects(transaction(async (client) => {
+    await client.query('delete from public.stock_moves');
+    await ops.saveStockMoves(client, { moves: [envase('BOTELLA-30', 'conteo', 1, 'STOCK-solo-envase')] });
+    await ops.saveSale(client, { sale: { ...venta, id: 'env-sin-perfumes', date: paraguayDate() } });
+    assert.equal(await stockByCode(client), null);
+    throw new Error('deshacer la prueba');
+  }), /deshacer la prueba/);
+});
+
 // ----------------------------------------------------------------- vender sin stock
 const hoy = () => loadTs('src/lib/sales.ts').paraguayDate();
 /** Venta de Caja de hoy: `quantity` frascos de 30 ml de un código. */

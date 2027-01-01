@@ -1,17 +1,17 @@
 // Lectura del stock en el servidor, con las mismas reglas que el panel (src/lib/stock.ts).
 import type { PoolClient } from 'pg';
-import { stockCode, stockRows, stockSince, type StockMove, type StockSale } from '../stock';
+import { perfumeMoves, stockCode, stockRows, stockSince, type StockMove, type StockSale } from '../stock';
 import { saleFromRow, stockMoveFromRow } from '../supabaseMap';
 
 type Queryable = Pick<PoolClient, 'query'>;
 
-/** Movimientos y las ventas posteriores a su base. Con `codes`, solo los movimientos de esos códigos. */
+/** Movimientos de perfumes (sin botellas ni bolsas) y las ventas posteriores a su base. Con `codes`, solo los de esos códigos. */
 export async function readStock(client: Queryable, codes?: string[]): Promise<{ moves: StockMove[]; sales: StockSale[] }> {
   const { rows } = await client.query(
     'select * from public.stock_moves where $1::text[] is null or code = any($1) order by created_at, id',
     [codes?.map(stockCode) ?? null],
   );
-  const moves = rows.map(stockMoveFromRow);
+  const moves = perfumeMoves(rows.map(stockMoveFromRow));
   const since = stockSince(moves);
   const sales = since ? (await client.query('select id, date, status, items, created_at from public.sales where date >= $1', [since])).rows.map(saleFromRow) : [];
   return { moves, sales };

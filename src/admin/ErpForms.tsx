@@ -5,7 +5,7 @@ import { Loader2, Plus, Trash2, X } from 'lucide-react';
 import type { Perfume } from '../types';
 import { FIXED_SIZES, MAX_SALE_SIZES, PAYMENT_METHODS, SALE_CHANNELS, SALE_SIZES, TESTER_SIZE, changeSaleSize, isSaleSize, paraguayDate, reopenSale, saleLineId, saleToSave, saleTotals, sortSizes, validateSale, type Sale, type SaleItem, type SaleSize } from '../lib/sales';
 import { EXPENSE_TYPES, INITIAL_RECIPE, emptyPackaging, packagingMissing, recipeCost, recipeSizes, validateExpense, type CostRecipe, type Expense } from '../lib/erp';
-import { saleStock, shortReason, stockCode, stockRows, type SaleStockLine } from '../lib/stock';
+import { perfumeMoves, saleStock, shortReason, stockCode, stockRows, type SaleStockLine } from '../lib/stock';
 import type { StockData } from './useStock';
 
 export const money = (n: number | null) => n == null ? 'Por completar' : `Gs. ${n.toLocaleString('es-PY')}`;
@@ -77,7 +77,7 @@ export function SaleForm({ initial, products, costs, prices, stock = null, stock
   const [paidDate, setPaidDate] = useState(() => initial.paidAt || paraguayDate());
   const askPaidDate = sale.status === 'pagada' && (initial.status === 'pendiente' || !!initial.paidAt);
   const totals = saleTotals(sale);
-  const inUse = !!stock?.moves.length;
+  const inUse = !!stock && perfumeMoves(stock.moves).length > 0;
   const stockLines = useMemo(() => inUse ? saleStock({ sale, previous: initial.updatedAt ? initial : null, ...stock! }) : [], [sale, initial, stock, inUse]);
   const left = useMemo(() => new Map(inUse ? stockRows({ products: [], ...stock!, costPerMl: 0 }).map((row) => [row.code, row.ml]) : []), [stock, inUse]);
   const stockLine = (item: SaleItem) => products.some((p) => stockCode(p.code) === stockCode(item.code)) ? stockLines.find((line) => line.code === stockCode(item.code)) : undefined;

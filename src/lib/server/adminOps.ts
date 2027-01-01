@@ -8,7 +8,7 @@ import { giftCardEntries, isGiftCard, newGiftCard, orderAmounts, validateGiftCar
 import { INITIAL_COSTS, enforceSaleCosts, orderToSale, paraguayDate, saleTotals, validateSale, type Sale, type SaleSize } from '../sales';
 import { recipeCost, recipeSizes, validateCashOpening, validateExpense, validateRecipe, type CashOpening, type CostRecipe, type Expense } from '../erp';
 import type { ImportRow } from '../erpImport';
-import { MAX_STOCK_MOVES, saleStock, stockCode, stockIssue, validateStockMove, type StockMove, type StockMoveView } from '../stock';
+import { MAX_STOCK_MOVES, SUPPLY_CODE, saleStock, stockCode, stockIssue, stockLabel, supplySize, validateStockMove, type StockMove, type StockMoveView } from '../stock';
 import { giftCardFromRow, orderFromRow, saleFromRow, snakeifyObject, stockMoveFromRow, type Row } from '../supabaseMap';
 import { readStock } from './stockLevels';
 
@@ -52,7 +52,7 @@ async function costsFor(client: PoolClient): Promise<Record<SaleSize, number>> {
 async function requireStock(client: PoolClient, sale: Sale, previous: Sale | null) {
   if (sale.status === 'anulada') return;
   await lock(client, 'stock');
-  if (!(await client.query('select 1 from public.stock_moves limit 1')).rowCount) return; // todavía no se usa el stock
+  if (!(await client.query('select 1 from public.stock_moves where code !~ $1 limit 1', [SUPPLY_CODE.source])).rowCount) return; // todavía no se usa el stock de perfumes
   const { moves, sales } = await readStock(client, sale.items.map((item) => item.code));
   const issue = stockIssue(saleStock({ sale, previous, moves, sales }).filter((line) => line.short));
   if (issue) throw new Error(issue);
@@ -313,8 +313,9 @@ export async function saveStockMoves(client: PoolClient, input: { moves: StockMo
     [[...codes]],
   );
   const found = new Set(known.rows.map((row) => String(row.code)));
-  const unknown = [...codes].filter((code) => !found.has(code));
-  if (unknown.length) throw new Error(`No encontramos ${unknown.slice(0, 5).join(', ')} en el catálogo.`);
+  const costs = await costsFor(client); // una botella o bolsa vale si su presentación está en Costos
+  const unknown = [...codes].filter((code) => !found.has(code) && !Object.hasOwn(costs, supplySize(code) ?? ''));
+  if (unknown.length) throw new Error(`No encontramos ${unknown.slice(0, 5).map(stockLabel).join(', ')} en el catálogo.`);
   let created = 0;
   for (const move of moves) {
     const values = [move.id, stockCode(move.code), move.kind, move.ml, move.notes.trim()];

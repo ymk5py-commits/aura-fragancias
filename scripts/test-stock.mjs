@@ -394,3 +394,84 @@ test('corregir: cuánto queda si se cambia o se borra un movimiento, antes de gu
   assert.equal(sin('viejo'), 1470, 'un conteo ya reemplazado no cambia nada');
   assert.equal(stock.levelOf('CC001', [], ventas), null);
 });
+
+// ----------------------------------------------------------------- botellas y bolsas
+const { packaging } = erp.INITIAL_RECIPE;
+const supplies = (moves, sales = [], costs = packaging) => stock.supplyRows({ packaging: costs, moves, sales });
+const supply = (rows, code) => rows.find((row) => row.code === code);
+const units = (code, ml, fields = {}) => move({ code, ml, ...fields });
+
+test('envases: una botella y una bolsa por cada presentación de Costos, y nada para el tester', () => {
+  const rows = supplies([], [], { ...packaging, '100 ML': { ...packaging['50 ML'], bottle: 9000 } });
+  assert.deepEqual(rows.map((row) => row.code), ['BOTELLA-10', 'BOLSA-10', 'BOTELLA-30', 'BOLSA-30', 'BOTELLA-50', 'BOLSA-50', 'BOTELLA-100', 'BOLSA-100']);
+  assert.ok(rows.every((row) => row.units === null && row.value === null), 'sin contar queda sin cargar, no en cero');
+  assert.equal(stock.stockLabel('BOTELLA-100'), 'Botella de 100 ml'); assert.equal(stock.stockLabel('BOLSA-10'), 'Bolsa para 10 ml');
+  assert.equal(stock.stockLabel('CC001'), 'CC001');
+});
+
+test('envases: cada frasco vendido descuenta una botella y una bolsa de su presentación, de cualquier perfume', () => {
+  const moves = [units('BOTELLA-10', 40), units('BOLSA-10', 30), units('BOTELLA-30', 20)];
+  const sales = [sold({ items: [item({ size: '10 ML', quantity: 3 }), item({ code: 'DD040', size: '10 ML', quantity: 2 }), item(), item({ size: 'TESTER', quantity: 4 })] })];
+  const rows = supplies(moves, sales);
+  assert.equal(supply(rows, 'BOTELLA-10').units, 35); assert.equal(supply(rows, 'BOTELLA-10').sold, 5);
+  assert.equal(supply(rows, 'BOLSA-10').units, 25); assert.equal(supply(rows, 'BOTELLA-30').units, 19);
+  assert.equal(supply(rows, 'BOLSA-30').units, null, 'lo que no se contó no queda en negativo');
+  assert.equal(supply(rows, 'BOTELLA-10').value, 35 * packaging['10 ML'].bottle); assert.equal(supply(rows, 'BOLSA-10').value, 25 * packaging['10 ML'].bag);
+});
+
+test('envases: siguen las reglas del stock: entradas, salidas, conteos, ventas anuladas y anteriores al conteo', () => {
+  const moves = [units('BOLSA-30', 9), units('BOLSA-30', 50, { kind: 'entrada', createdAt: '2026-12-11T15:00:00Z' }), units('BOLSA-30', 4, { kind: 'salida', createdAt: '2026-12-12T15:00:00Z' })];
+  assert.equal(supply(supplies(moves, [sold()]), 'BOLSA-30').units, 9 + 50 - 4 - 1);
+  assert.equal(supply(supplies(moves, [sold({ status: 'anulada' })]), 'BOLSA-30').units, 55);
+  assert.equal(supply(supplies(moves, [sold({ date: '2026-12-09' })]), 'BOLSA-30').units, 55);
+  assert.equal(stock.levelOf('BOLSA-30', moves, [sold()]), 54, 'la vista previa de una corrección da lo mismo');
+});
+
+test('envases: sin costo cargado no se inventa un valor, y en negativo no resta', () => {
+  const rows = supplies([units('BOTELLA-10', 2), units('BOLSA-10', 8)], [sold({ items: [item({ size: '10 ML', quantity: 5 })] })], { '10 ML': { ...packaging['10 ML'], bag: 0 } });
+  assert.equal(supply(rows, 'BOTELLA-10').units, -3); assert.equal(supply(rows, 'BOTELLA-10').value, 0);
+  assert.equal(supply(rows, 'BOLSA-10').value, null);
+});
+
+test('envases: una presentación que se quitó de Costos no desaparece si tiene unidades cargadas', () => {
+  const rows = supplies([units('BOTELLA-200', 6)]);
+  assert.equal(supply(rows, 'BOTELLA-200').units, 6); assert.equal(supply(rows, 'BOTELLA-200').value, null);
+});
+
+test('envases: avisa con menos de 5 unidades, de lo más urgente a lo menos; con 5 y sin contar, no', () => {
+  const low = stock.lowSupplies(supplies([units('BOTELLA-10', 4), units('BOLSA-10', 5), units('BOTELLA-30', 0), units('BOLSA-30', 1)]));
+  assert.deepEqual(low.map((row) => [row.code, row.units]), [['BOTELLA-30', 0], ['BOLSA-30', 1], ['BOTELLA-10', 4]]);
+  assert.deepEqual(low.map(stock.supplyReason), ['no quedan', 'queda 1', 'quedan 4']);
+  const negative = stock.lowSupplies(supplies([units('BOTELLA-30', 0)], [sold()]));
+  assert.equal(stock.supplyReason(negative[0]), 'en negativo, hay que contarlas');
+});
+
+test('envases: no se mezclan con los perfumes, ni en la lista, ni en los totales, ni en lo que falta reponer', () => {
+  const moves = [move(), units('BOTELLA-30', 3)];
+  const rows = stock.stockRows({ products, moves, sales: [sold()], costPerMl: 186.6 });
+  assert.deepEqual(rows.map((row) => row.code), ['CC001', 'DD040', 'UU013']);
+  assert.equal(stock.stockTotals(rows).ml, 970);
+});
+
+test('envases: quedarse sin botellas o bolsas avisa, pero no impide guardar la venta', () => {
+  const lines = stock.saleStock({ sale: sold({ id: 'nueva' }), previous: null, moves: [move(), units('BOTELLA-30', 0), units('BOLSA-30', 0)], sales: [] });
+  assert.deepEqual(lines.map((line) => [line.code, line.short]), [['CC001', false]]);
+});
+
+test('envases: la tienda no los ve, y cargarlos antes que los perfumes no la deja sin stock', async () => {
+  const { stockByCode } = loadTs('src/lib/server/stockLevels.ts');
+  const row = (code) => ({ id: code, code, kind: 'conteo', ml: '30.00', notes: '', created_at: new Date('2026-12-10T15:00:00Z') });
+  const client = (...codes) => ({ query: async (sql) => ({ rows: sql.includes('stock_moves') ? codes.map(row) : [] }) });
+  assert.equal(await stockByCode(client('BOTELLA-10', 'BOLSA-10')), null);
+  assert.deepEqual(await stockByCode(client('BOTELLA-10', 'CC001')), { CC001: 30 });
+});
+
+test('envases: se cargan en unidades enteras y se leen y escriben como unidades', () => {
+  const good = { id: 'STOCK-1', code: 'BOTELLA-10', kind: 'conteo', ml: 48, notes: '' };
+  assert.equal(stock.validateStockMove(good), null);
+  assert.match(stock.validateStockMove({ ...good, ml: 4.5 }), /unidades enteras/);
+  assert.match(stock.validateStockMove({ ...good, ml: -1 }), /unidades enteras/);
+  assert.match(stock.validateStockMove({ ...good, kind: 'entrada', ml: 0 }), /cuántas unidades/);
+  assert.equal(stock.parseAmount('BOTELLA-10', '1.000'), 1000); assert.equal(stock.parseAmount('BOTELLA-10', '4,5'), null); assert.equal(stock.parseAmount('CC001', '4,5'), 4.5);
+  assert.equal(stock.formatAmount('BOLSA-10', 1), '1 unidad'); assert.equal(stock.formatAmount('BOLSA-10', 1200), '1.200 unidades'); assert.equal(stock.formatAmount('CC001', 4.5), '4,5 ml');
+});

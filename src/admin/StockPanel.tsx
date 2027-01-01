@@ -4,10 +4,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ClipboardCheck, Loader2, PackageOpen, Search } from 'lucide-react';
 import type { Perfume } from '../types';
 import { paraguayDate, type SaleSize } from '../lib/sales';
-import { MAX_COUNT_AGE_MS, MAX_STOCK_ML, bottles, lowReason, lowStock, parseMl, saleValues, stockRows, stockTotals, validateStockMove, type LowStock, type StockKind, type StockMove, type StockMoveView, type StockRow } from '../lib/stock';
+import { MAX_COUNT_AGE_MS, bottles, formatAmount, lowReason, lowStock, lowSupplies, parseAmount, parseMl, saleValues, stockLabel, stockRows, stockTotals, supplyRows, validateStockMove, type LowStock, type StockMove, type StockMoveView, type StockRow } from '../lib/stock';
+import type { CostRecipe } from '../lib/erp';
 import { inputClass, money, primaryClass, secondaryClass } from './ErpForms';
-import LowStockAlert from './LowStockAlert';
+import LowStockAlert, { LowSupplyAlert } from './LowStockAlert';
 import StockHistory from './StockHistory';
+import StockMoveForm, { Reading, badAmount, nextCountField, type MoveDraft } from './StockMoveForm';
+import SupplyStock from './SupplyStock';
 import { useStock, type SubscribeStock } from './useStock';
 
 const ml = (n: number) => `${n.toLocaleString('es-PY')} ml`;
@@ -24,8 +27,6 @@ const filters = {
   'sin-cargar': { label: 'Sin cargar', match: (row: StockRow) => row.ml === null },
 } as const;
 type Filter = keyof typeof filters;
-
-const BAD_ML = 'Escribí los mililitros con números, por ejemplo 310,7 o 1000.';
 
 /** Conteo a medio hacer: lo anotado y cuándo se anotó cada código. */
 type CountDraft = Record<string, { value: string; at: number }>;
@@ -50,39 +51,20 @@ function Level({ row, readOnly, low }: { row: StockRow; readOnly: boolean; low?:
 /** Marca de un código para reponer, con el motivo en palabras: el color solo no alcanza. */
 const LowTag = ({ low }: { low?: LowStock }) => low ? <span className="mt-0.5 block text-[11px] font-semibold text-red-700">Reponer: <span className="font-normal">{lowReason(low).replace(/^\p{Lu}/u, (letter) => letter.toLocaleLowerCase())}</span></span> : null;
 
-/** Lo que se va a guardar, como lo lee el panel: un punto de más o de menos se ve antes de guardar. */
-function Reading({ text }: { text: string }) {
-  const amount = parseMl(text);
-  if (amount === null) return <span className="text-red-700">No se entiende: probá 310,7</span>;
-  if (amount > MAX_STOCK_ML) return <span className="text-red-700">Máximo: {ml(MAX_STOCK_ML)}</span>;
-  return <span className="font-semibold text-zinc-700">Se guarda: {ml(amount)}</span>;
-}
-
-interface MoveDraft { /** El mismo id al reintentar: el servidor no lo carga dos veces. */ id: string; code: string; kind: StockKind; amount: string; notes: string }
-
-/** Entrada o salida de un código, en su mismo renglón. El borrador vive en el panel: la tabla y la lista del celular muestran el mismo. */
-function MoveForm({ draft, busy, error, onChange, onSubmit, onClose }: { draft: MoveDraft; busy: boolean; error: string; onChange: (draft: MoveDraft) => void; onSubmit: () => void; onClose: () => void }) {
-  return <form onSubmit={(event) => { event.preventDefault(); onSubmit(); }} aria-label={`Movimiento de ${draft.code}`} className="grid gap-3 rounded-lg bg-zinc-50 p-3 text-left sm:grid-cols-[10rem_8rem_1fr_auto_auto] sm:items-end">
-    <label className="block text-xs"><span className="block text-[11px] text-zinc-500 mb-1">Movimiento</span><select disabled={busy} className={inputClass} value={draft.kind} onChange={(e) => onChange({ ...draft, kind: e.target.value as StockKind })}><option value="entrada">Entrada</option><option value="salida">Salida</option></select></label>
-    <label className="block text-xs"><span className="block text-[11px] text-zinc-500 mb-1">Mililitros</span><input autoFocus required disabled={busy} type="text" inputMode="decimal" autoComplete="off" className={`${inputClass} tabular-nums`} value={draft.amount} onChange={(e) => onChange({ ...draft, amount: e.target.value })} /></label>
-    {draft.amount.trim() && <p className="text-[11px] sm:order-last sm:col-span-5"><Reading text={draft.amount} /></p>}
-    <label className="block text-xs"><span className="block text-[11px] text-zinc-500 mb-1">Nota (opcional)</span><input maxLength={300} disabled={busy} className={inputClass} placeholder={draft.kind === 'entrada' ? 'Ej.: preparé 1 litro' : 'Ej.: muestras, pérdida'} value={draft.notes} onChange={(e) => onChange({ ...draft, notes: e.target.value })} /></label>
-    <button type="submit" disabled={busy || !draft.amount.trim()} className={primaryClass}>{busy && <Loader2 size={14} className="animate-spin" />}Guardar</button>
-    <button type="button" disabled={busy} className={secondaryClass} onClick={onClose}>Cancelar</button>
-    {error && <p role="alert" className="sm:order-last sm:col-span-5 text-xs text-red-700">{error}</p>}
-  </form>;
-}
-
-export default function StockPanel({ products, costPerMl, prices, readOnly = false, initialFilter = 'todos', subscribe, onSave, onEditMove, onDeleteMove }: {
+export default function StockPanel({ products, costPerMl, packaging, prices, readOnly = false, initialFilter = 'todos', showSupplies = false, subscribe, onSave, onEditMove, onDeleteMove }: {
   products: Pick<Perfume, 'code' | 'name' | 'visible'>[];
   /** Costo del líquido por ml, de la receta de Costos. */
   costPerMl: number;
+  /** Botella, bolsa y demás costos de cada presentación, de la receta de Costos. */
+  packaging: CostRecipe['packaging'];
   /** Precio de venta de cada presentación de Caja. */
   prices: Record<SaleSize, number>;
   /** Cuenta de Caja: ve los ml, sin valorizado ni carga. */
   readOnly?: boolean;
   /** Con qué filtro se abre: desde el aviso de Resumen, solo lo que hay que reponer. */
   initialFilter?: Filter;
+  /** Abre directo en botellas y bolsas: desde su aviso de Resumen. */
+  showSupplies?: boolean;
   subscribe: SubscribeStock; onSave: (moves: StockMove[]) => Promise<void>;
   /** Corregir o borrar lo ya cargado. */
   onEditMove: (move: StockMove, changes: StockMoveView) => Promise<void>; onDeleteMove: (move: StockMove) => Promise<void>;
@@ -101,6 +83,10 @@ export default function StockPanel({ products, costPerMl, prices, readOnly = fal
   // La lista queda debajo de los totales: al pedir solo lo que hay que reponer, se muestra directo.
   const listRef = useRef<HTMLDivElement>(null); const loaded = data !== null;
   useEffect(() => { if (loaded && filter === 'reponer') listRef.current?.scrollIntoView({ block: 'start' }); }, [loaded, filter]);
+  const supplies = useMemo(() => data ? supplyRows({ packaging, ...data }) : [], [packaging, data]);
+  const suppliesRef = useRef<HTMLDivElement>(null);
+  const goToSupplies = () => suppliesRef.current?.scrollIntoView({ block: 'start' });
+  useEffect(() => { if (loaded && showSupplies) goToSupplies(); }, [loaded, showSupplies]);
   const values = useMemo(() => readOnly ? [] : saleValues(rows, prices), [rows, prices, readOnly]);
   const text = query.toLocaleLowerCase().trim();
   const counting = counts !== null;
@@ -112,7 +98,7 @@ export default function StockPanel({ products, costPerMl, prices, readOnly = fal
     const moves: StockMove[] = [];
     for (const [code, entry] of filled) {
       const amount = parseMl(entry.value);
-      if (amount === null) { setError(`${code}: ${BAD_ML}`); return; }
+      if (amount === null) { setError(`${code}: ${badAmount(code)}`); return; }
       const move: StockMove = { id: newId(), code, kind: 'conteo', ml: amount, notes: '', ageMs: Math.max(0, Date.now() - entry.at) };
       const issue = validateStockMove(move);
       if (issue) { setError(`${code}: ${issue}`); return; }
@@ -122,14 +108,6 @@ export default function StockPanel({ products, costPerMl, prices, readOnly = fal
     try { await onSave(moves); setSaved((n) => n + 1); setCounts(null); setMessage(`Conteo guardado: ${moves.length} ${moves.length === 1 ? 'código' : 'códigos'}.`); }
     catch (e) { setError(e instanceof Error ? e.message : 'No se pudo guardar el conteo.'); }
     finally { setBusy(false); }
-  };
-  // Enter pasa al código siguiente: guardar es solo con el botón.
-  const nextField = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    const fields = [...event.currentTarget.form!.querySelectorAll<HTMLInputElement>('input[data-count]')];
-    const next = fields[fields.indexOf(event.currentTarget) + 1];
-    if (next) next.focus(); else event.currentTarget.blur();
   };
   // El navegador da por visible un campo tapado por el encabezado o por la barra de guardar.
   const showWhole = (event: React.FocusEvent<HTMLInputElement>) => event.currentTarget.scrollIntoView({ block: 'nearest', behavior: 'instant' });
@@ -141,24 +119,28 @@ export default function StockPanel({ products, costPerMl, prices, readOnly = fal
   const editMove = (draft: MoveDraft) => { setMoveError(''); setMove(draft); };
   const saveMove = async () => {
     if (!move) return;
-    const amount = parseMl(move.amount);
-    if (amount === null) { setMoveError(BAD_ML); return; }
+    const amount = parseAmount(move.code, move.amount);
+    if (amount === null) { setMoveError(badAmount(move.code)); return; }
     const entry: StockMove = { id: move.id, code: move.code, kind: move.kind, ml: amount, notes: move.notes.trim() };
     const issue = validateStockMove(entry);
     if (issue) { setMoveError(issue); return; }
     setMoveBusy(true); setMoveError('');
-    try { await onSave([entry]); setMove(null); setMessage(`${entry.kind === 'entrada' ? 'Entrada' : 'Salida'} de ${ml(entry.ml)} en ${entry.code} guardada.`); }
+    try { await onSave([entry]); setMove(null); setMessage(`${entry.kind === 'entrada' ? 'Entrada' : 'Salida'} de ${formatAmount(entry.code, entry.ml)} en ${stockLabel(entry.code)} guardada.`); }
     catch (e) { setMoveError(e instanceof Error ? e.message : 'No se pudo guardar el movimiento.'); }
     finally { setMoveBusy(false); setSaved((n) => n + 1); } // también si falló: pudo guardarse y perderse la respuesta
   };
   // Al terminar se vuelve a leer, también si falló: pudo guardarse y perderse la respuesta, o haberlo cambiado otra persona.
   const editMoveSaved = async (target: StockMove, changes: StockMoveView) => {
-    try { await onEditMove(target, changes); setMessage(`Movimiento de ${target.code} corregido.`); } finally { setSaved((n) => n + 1); }
+    try { await onEditMove(target, changes); setMessage(`Movimiento de ${stockLabel(target.code)} corregido.`); } finally { setSaved((n) => n + 1); }
   };
   const deleteMoveSaved = async (target: StockMove) => {
-    try { await onDeleteMove(target); setMessage(`Movimiento de ${target.code} borrado.`); } finally { setSaved((n) => n + 1); }
+    try { await onDeleteMove(target); setMessage(`Movimiento de ${stockLabel(target.code)} borrado.`); } finally { setSaved((n) => n + 1); }
   };
-  const history = (code: string) => <StockHistory code={code} data={data!} onEdit={editMoveSaved} onDelete={deleteMoveSaved} />;
+  const saveSupplyCount = async (moves: StockMove[]) => {
+    try { await onSave(moves); setMessage(`Conteo de botellas y bolsas guardado: ${moves.length}.`); } finally { setSaved((n) => n + 1); }
+  };
+  /** El formulario de un código y lo que ya se cargó de él. */
+  const openMove = (draft: MoveDraft) => <><StockMoveForm draft={draft} busy={moveBusy} error={moveError} onChange={editMove} onSubmit={saveMove} onClose={() => setMove(null)} /><StockHistory code={draft.code} data={data!} onEdit={editMoveSaved} onDelete={deleteMoveSaved} /></>;
   const startCount = () => { setCounts({}); setMove(null); setMessage(''); setError(''); };
 
   if (loadError && !data) return <div role="alert" className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-800 flex gap-2"><AlertCircle size={18} className="shrink-0" />No se pudo cargar el stock. {loadError}</div>;
@@ -178,7 +160,10 @@ export default function StockPanel({ products, costPerMl, prices, readOnly = fal
     {message && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 flex justify-between gap-3">{message}<button type="button" onClick={() => setMessage('')} aria-label="Cerrar aviso">×</button></div>}
     {loadError && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">No se pudo actualizar el stock: lo que ves puede estar atrasado. {loadError}</p>}
     {!counting && <LowStockAlert low={lowList} action={filter === 'reponer' ? 'Ver todos los códigos' : 'Ver solo esos'} onAction={() => setFilter(filter === 'reponer' ? 'todos' : 'reponer')} />}
+    {!counting && <LowSupplyAlert low={lowSupplies(supplies)} action="Ver botellas y bolsas" onAction={goToSupplies} />}
     {!counting && <div className={`grid grid-cols-2 gap-3 ${readOnly ? 'md:grid-cols-3' : 'lg:grid-cols-4'}`}>{cards.map((card) => <section key={card.label} className={`rounded-xl border p-5 ${card.accent ? 'bg-aura-ink text-white border-aura-ink' : 'bg-white border-zinc-200'}`}><p className={`text-[11px] font-semibold ${card.accent ? 'text-white/70' : 'text-zinc-500'}`}>{card.label}</p><p className={`text-xl sm:text-2xl font-luxury font-semibold mt-3 tabular-nums ${card.accent ? 'text-aura-gold' : 'text-zinc-900'}`}>{card.value}</p><p className={`text-[11px] mt-2 ${card.accent ? 'text-white/70' : 'text-zinc-500'}`}>{card.hint}</p></section>)}</div>}
+    {/* Se oculta sin desarmarse: contar perfumes no borra un conteo de botellas a medio hacer. */}
+    <div ref={suppliesRef} hidden={counting} className="scroll-mt-40"><SupplyStock rows={supplies} readOnly={readOnly} busy={moveBusy} openCode={move?.code} onToggle={toggleMove} onSaveCount={saveSupplyCount}>{move && openMove(move)}</SupplyStock></div>
     {!counting && values.length > 0 && totals.withStock > 0 && <section aria-labelledby="valor-de-venta" className="rounded-xl border border-zinc-200 bg-white p-5">
       <h4 id="valor-de-venta" className="text-sm font-semibold">Valor de venta</h4>
       <p className="mt-1 max-w-2xl text-xs leading-relaxed text-zinc-500">Lo que se cobraría si todo el stock se envasa en una sola presentación, al precio actual y con frascos enteros de cada código. Son alternativas: no se suman.</p>
@@ -197,7 +182,7 @@ export default function StockPanel({ products, costPerMl, prices, readOnly = fal
 
     {counting ? <form onSubmit={saveCounts} className="rounded-xl border border-zinc-200 bg-white">
       <p className="border-b border-zinc-100 px-4 py-3 text-xs leading-relaxed text-zinc-500">Escribí los mililitros que hay de cada código, con decimales si los tenés (310,7 o 310.7). Los que dejes vacíos no cambian. Antes de contar, cargá las ventas que falten: el conteo reemplaza el stock anterior. Lo que se venda mientras contás se descuenta solo.</p>
-      <ul className="divide-y divide-zinc-100">{visible.map((row) => <li key={row.code}><label className="flex items-center justify-between gap-3 px-4 py-2.5"><span className="min-w-0"><span className="block truncate text-sm font-medium">{row.name || 'Fuera del catálogo'}</span><span className="block text-[11px] text-zinc-500">{row.code} · {counts[row.code]?.value.trim() ? <Reading text={counts[row.code].value} /> : <>Ahora: {row.ml === null ? 'sin cargar' : ml(row.ml)}</>}</span></span><span className="flex shrink-0 items-center gap-2"><input type="text" inputMode="decimal" enterKeyHint="next" autoComplete="off" data-count aria-label={`Mililitros de ${row.code}`} className={`${inputClass} !w-28 scroll-mt-40 scroll-mb-32 text-right tabular-nums`} value={counts[row.code]?.value ?? ''} disabled={busy} onKeyDown={nextField} onFocus={showWhole} onChange={(e) => { setError(''); setCounts({ ...counts, [row.code]: { value: e.target.value, at: Date.now() } }); }} /><span className="text-xs text-zinc-500">ml</span></span></label></li>)}</ul>
+      <ul className="divide-y divide-zinc-100">{visible.map((row) => <li key={row.code}><label className="flex items-center justify-between gap-3 px-4 py-2.5"><span className="min-w-0"><span className="block truncate text-sm font-medium">{row.name || 'Fuera del catálogo'}</span><span className="block text-[11px] text-zinc-500">{row.code} · {counts[row.code]?.value.trim() ? <Reading code={row.code} text={counts[row.code].value} /> : <>Ahora: {row.ml === null ? 'sin cargar' : ml(row.ml)}</>}</span></span><span className="flex shrink-0 items-center gap-2"><input type="text" inputMode="decimal" enterKeyHint="next" autoComplete="off" data-count aria-label={`Mililitros de ${row.code}`} className={`${inputClass} !w-28 scroll-mt-40 scroll-mb-32 text-right tabular-nums`} value={counts[row.code]?.value ?? ''} disabled={busy} onKeyDown={nextCountField} onFocus={showWhole} onChange={(e) => { setError(''); setCounts({ ...counts, [row.code]: { value: e.target.value, at: Date.now() } }); }} /><span className="text-xs text-zinc-500">ml</span></span></label></li>)}</ul>
       {visible.length === 0 && <p className="px-5 py-12 text-center text-sm text-zinc-500">No hay coincidencias. Probá con otro nombre o código.</p>}
       <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-b-xl border-t border-zinc-200 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <p className="text-xs text-zinc-500">{error ? <span role="alert" className="text-red-700">{error}</span> : `${filled.length} ${filled.length === 1 ? 'código completado' : 'códigos completados'}`}</p>
@@ -207,13 +192,13 @@ export default function StockPanel({ products, costPerMl, prices, readOnly = fal
       <table className="hidden sm:table w-full text-left text-xs"><thead className="bg-zinc-50 text-zinc-500 text-[11px]"><tr><th className="py-3 pl-4 pr-2 font-semibold">Código</th><th className="px-2 py-3 font-semibold">Fragancia</th><th className="px-2 py-3 font-semibold text-right">Stock</th>{readOnly ? <><th className="px-4 py-3 font-semibold text-right">Vendido desde el conteo</th><th className="px-4 py-3 font-semibold">Último conteo</th></> : <><th className="px-2 py-3 font-semibold text-right whitespace-nowrap">Al costo</th>{values.map(({ size }) => <th key={size} className="px-2 py-3 font-semibold text-right whitespace-nowrap">En {sizeLabel(size)}</th>)}<th className="py-3 pl-2 pr-3"><span className="sr-only">Acciones</span></th></>}</tr></thead>
         <tbody>{visible.map((row) => <React.Fragment key={row.code}>
           <tr className={`border-t border-zinc-100 ${low.has(row.code) ? 'bg-red-50' : 'hover:bg-zinc-50'}`}><td className="py-3 pl-4 pr-2 font-semibold whitespace-nowrap">{row.code}</td><td className="px-2 py-3">{row.name || <span className="text-zinc-500">Fuera del catálogo</span>}<LowTag low={low.get(row.code)} /></td><td className="px-2 py-3 text-right text-sm font-semibold tabular-nums whitespace-nowrap"><Level row={row} readOnly={readOnly} low={low.get(row.code)} />{!readOnly && row.ml !== null && <span className="mt-0.5 block text-[11px] font-normal text-zinc-500">{row.soldMl > 0 ? `vendido: ${ml(row.soldMl)}` : row.countedAt ? `al ${countedOn(row)}` : 'sin ventas'}</span>}</td>{readOnly ? <><td className="px-4 py-3 text-right tabular-nums whitespace-nowrap text-zinc-500">{row.ml === null ? '—' : ml(row.soldMl)}</td><td className="px-4 py-3 whitespace-nowrap text-zinc-500">{countedOn(row)}</td></> : <><td className="px-2 py-3 text-right tabular-nums whitespace-nowrap text-zinc-500">{row.value === null ? '—' : money(row.value)}</td>{values.map(({ size, price }) => <td key={size} className="px-2 py-3 text-right tabular-nums whitespace-nowrap">{row.ml === null ? <span className="text-zinc-500">—</span> : <><span className={bottles(row.ml, size) ? 'font-semibold' : 'text-zinc-500'}>{money(bottles(row.ml, size) * price)}</span><span className="mt-0.5 block text-[11px] text-zinc-500">{units(bottles(row.ml, size))}</span></>}</td>)}<td className="py-2 pl-2 pr-3 text-right"><button type="button" aria-expanded={move?.code === row.code} aria-label={`Cargar o corregir ${row.code}`} className={`${secondaryClass} whitespace-nowrap !px-2.5`} disabled={moveBusy} onClick={() => toggleMove(row.code)}>Cargar o corregir</button></td></>}</tr>
-          {move?.code === row.code && <tr><td colSpan={readOnly ? 5 : 5 + values.length} className="px-4 pb-4"><MoveForm draft={move} busy={moveBusy} error={moveError} onChange={editMove} onSubmit={saveMove} onClose={() => setMove(null)} />{history(row.code)}</td></tr>}
+          {move?.code === row.code && <tr><td colSpan={readOnly ? 5 : 5 + values.length} className="px-4 pb-4">{openMove(move)}</td></tr>}
         </React.Fragment>)}</tbody></table>
       <ul className="sm:hidden divide-y divide-zinc-100">{visible.map((row) => <li key={row.code} className={`px-4 py-3.5 ${low.has(row.code) ? 'bg-red-50' : ''}`}>
         <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-semibold">{row.name || 'Fuera del catálogo'}</p><p className="mt-0.5 text-[11px] text-zinc-500">{row.code} · {row.countedAt ? `contado el ${countedOn(row)}` : row.ml === null ? 'nunca contado' : 'sin conteo'}</p><LowTag low={low.get(row.code)} /></div><p className="shrink-0 text-right text-sm font-semibold tabular-nums whitespace-nowrap"><Level row={row} readOnly={readOnly} low={low.get(row.code)} /></p></div>
         {!readOnly && <div className="mt-2 flex items-center justify-between gap-3 text-[11px] text-zinc-500"><span className="tabular-nums">{row.value === null ? 'Sin valorizar' : `Al costo: ${money(row.value)}`}</span><button type="button" aria-expanded={move?.code === row.code} aria-label={`Cargar o corregir ${row.code}`} className="min-h-11 font-semibold text-zinc-700 underline" disabled={moveBusy} onClick={() => toggleMove(row.code)}>Cargar o corregir</button></div>}
         {(row.ml ?? 0) > 0 && values.length > 0 && <dl aria-label={`Valor de venta de ${row.code}`} className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] tabular-nums">{values.map(({ size, price }) => <div key={size} className="flex flex-wrap justify-between gap-x-2"><dt className="text-zinc-500">{sizeLabel(size)} × {bottles(row.ml, size).toLocaleString('es-PY')}</dt><dd className="font-semibold text-zinc-700">{money(bottles(row.ml, size) * price)}</dd></div>)}</dl>}
-        {move?.code === row.code && <><MoveForm draft={move} busy={moveBusy} error={moveError} onChange={editMove} onSubmit={saveMove} onClose={() => setMove(null)} />{history(row.code)}</>}
+        {move?.code === row.code && openMove(move)}
       </li>)}</ul>
       {visible.length === 0 && <p className="px-5 py-12 text-center text-sm text-zinc-500">{filter === 'reponer' && !text ? 'No hay perfumes para reponer.' : 'No hay coincidencias. Probá con otro nombre, código o filtro.'}</p>}
     </div>}

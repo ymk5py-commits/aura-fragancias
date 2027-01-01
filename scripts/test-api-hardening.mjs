@@ -158,3 +158,19 @@ test('las URLs que arma la propia tienda nunca se redirigen ni se rechazan', () 
     assert.equal(art.resolveCatalogArtwork(parsed, catalogo).kind, 'render', url.href);
   }
 });
+
+/* ------------------------------------------------------------ versión del panel */
+test('el panel no se guarda en el navegador: se arma en cada visita', () => {
+  // Como página fija salía con stale-while-revalidate de un año y Safari abría la versión anterior.
+  assert.match(readFileSync(new URL('../src/app/admin/page.tsx', import.meta.url), 'utf8'), /^export const dynamic = 'force-dynamic';$/m);
+});
+
+test('el panel avisa que hay versión nueva solo cuando sabe las dos y son distintas', () => {
+  const { panelVersion, isNewVersion } = load('../src/lib/panelVersion.ts');
+  assert.equal(panelVersion({ SOURCE_COMMIT: 'fa9d593c26b112c523fbd9c04ca1d6e22c2c99b4' }), 'fa9d593c26b1');
+  for (const env of [{}, { SOURCE_COMMIT: '' }, { SOURCE_COMMIT: 'HEAD' }, { SOURCE_COMMIT: 'unknown' }]) assert.equal(panelVersion(env), '');
+  assert.equal(isNewVersion('fa9d593c26b1', '30c71ff8c2d4'), true);
+  assert.equal(isNewVersion('fa9d593c26b1', 'fa9d593c26b1'), false);
+  for (const latest of ['', undefined, null, 5, '<html>', {}]) assert.equal(isNewVersion('fa9d593c26b1', latest), false);
+  assert.equal(isNewVersion('', 'fa9d593c26b1'), false);
+});

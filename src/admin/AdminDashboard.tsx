@@ -19,6 +19,7 @@ import AdminBrand from './AdminBrand';
 import AdminReviews from './AdminReviews';
 import AdminAlertas from './AdminAlertas';
 import ChangePassword from './ChangePassword';
+import NewVersionNotice from './NewVersionNotice';
 import InstallAppButton from '../components/pwa/InstallAppButton';
 import { subscribeIncidents, INCIDENT_LABELS } from '../lib/incidentsService';
 import type { Incident } from '../types';
@@ -29,7 +30,7 @@ const tabHashes: Record<AdminTab, string> = {
   giftCards: 'gift-cards',
 };
 
-const AdminDashboard: React.FC = () => {
+const AdminDashboard: React.FC<{ version?: string }> = ({ version = '' }) => {
   const { user, role, logout } = useAuth();
   // Cuenta de Caja: solo la pestaña Caja / ERP. La base y /api/admin tampoco le dejan ver ni hacer lo demás.
   const cajaOnly = role === 'caja';
@@ -172,6 +173,8 @@ const AdminDashboard: React.FC = () => {
           </div>
         </div>
       </header>
+
+      <NewVersionNotice version={version} />
 
       {/* Tabs */}
       <div className="bg-white border-b border-zinc-100 sticky top-[56px] sm:top-[60px] z-20">

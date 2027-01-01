@@ -23,7 +23,7 @@ const SetupNotice: React.FC = () => (
   </div>
 );
 
-const AdminApp: React.FC = () => {
+const AdminApp: React.FC<{ version?: string }> = ({ version = '' }) => {
   const { user, loading } = useAuth();
 
   if (!isSupabaseConfigured) return <SetupNotice />;
@@ -38,7 +38,7 @@ const AdminApp: React.FC = () => {
 
   if (!user) return <AdminLogin />;
 
-  return <AdminDashboard />;
+  return <AdminDashboard version={version} />;
 };
 
 export default AdminApp;

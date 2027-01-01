@@ -1,5 +1,9 @@
 import type { Metadata, Viewport } from 'next';
 import AdminApp from '../../admin/AdminApp';
+import { panelVersion } from '../../lib/panelVersion';
+
+// Se arma en cada visita para que el navegador no la guarde: como página fija, Safari seguía abriendo la versión anterior.
+export const dynamic = 'force-dynamic';
 
 // El panel se instala como una app aparte («Äura Panel»), con su propio ícono y que abre directo en /admin.
 export const metadata: Metadata = {
@@ -14,5 +18,5 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: '#211719' };
 
 export default function AdminPage() {
-  return <AdminApp />;
+  return <AdminApp version={panelVersion(process.env)} />;
 }

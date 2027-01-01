@@ -6,9 +6,9 @@ import type { PoolClient } from 'pg';
 import type { Order } from '../../types';
 import { giftCardEntries, isGiftCard, newGiftCard, orderAmounts, validateGiftCardUse } from '../giftCards';
 import { INITIAL_COSTS, enforceSaleCosts, orderToSale, paraguayDate, saleTotals, validateSale, type Sale, type SaleSize } from '../sales';
-import { recipeCost, recipeSizes, validateCashOpening, validateExpense, validateRecipe, type CashOpening, type CostRecipe, type Expense } from '../erp';
+import { INITIAL_RECIPE, recipeCost, recipeSizes, validateCashOpening, validateExpense, validateRecipe, type CashOpening, type CostRecipe, type Expense } from '../erp';
 import type { ImportRow } from '../erpImport';
-import { MAX_STOCK_MOVES, SUPPLY_CODE, saleStock, stockCode, stockIssue, stockLabel, supplySize, validateStockMove, type StockMove, type StockMoveView } from '../stock';
+import { BAG_CODE, MAX_STOCK_MOVES, SUPPLY_CODE, bottleSize, saleStock, stockCode, stockIssue, stockLabel, validateStockMove, type StockMove, type StockMoveView } from '../stock';
 import { giftCardFromRow, orderFromRow, saleFromRow, snakeifyObject, stockMoveFromRow, type Row } from '../supabaseMap';
 import { readStock } from './stockLevels';
 
@@ -40,9 +40,13 @@ async function lock(client: PoolClient, name: string) {
   await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [name]);
 }
 
-async function costsFor(client: PoolClient): Promise<Record<SaleSize, number>> {
-  const { rows } = await client.query('select costs from public.sales_config where id = $1', ['costs']);
-  return { ...INITIAL_COSTS, ...((rows[0]?.costs as Partial<Record<SaleSize, number>>) || {}) };
+/** Costo de cada presentación y de una bolsa, como están en Costos. */
+async function costsFor(client: PoolClient): Promise<{ costs: Record<SaleSize, number>; bagCost: number }> {
+  const { rows } = await client.query("select costs, recipe->'bagCost' as bag_cost from public.sales_config where id = $1", ['costs']);
+  return {
+    costs: { ...INITIAL_COSTS, ...((rows[0]?.costs as Partial<Record<SaleSize, number>>) || {}) },
+    bagCost: Number(rows[0]?.bag_cost ?? INITIAL_RECIPE.bagCost),
+  };
 }
 
 /**
@@ -67,7 +71,7 @@ function saleToRow(sale: Sale): Row {
   return {
     date: sale.date, customer: sale.customer, phone: sale.phone, channel: sale.channel, payment_method: sale.paymentMethod,
     status: sale.status, items: sale.items, discount: sale.discount, delivery_charged: sale.deliveryCharged,
-    delivery_actual: sale.deliveryActual, other_costs: sale.otherCosts, collected: sale.collected, paid_at: sale.paidAt ?? null, paid_amount: sale.paidAmount ?? 0, notes: sale.notes,
+    delivery_actual: sale.deliveryActual, other_costs: sale.otherCosts, bags: sale.bags ?? null, bag_cost: sale.bagCost ?? null, collected: sale.collected, paid_at: sale.paidAt ?? null, paid_amount: sale.paidAmount ?? 0, notes: sale.notes,
     source_order_id: sale.sourceOrderId ?? null, source_order_code: sale.sourceOrderCode ?? null,
   };
 }
@@ -101,7 +105,7 @@ export async function confirmOrderAndRecordSale(client: PoolClient, input: { ord
 
   const saleId = `web_${orderId}`;
   const saleRow = (await client.query('select * from public.sales where id = $1 for update', [saleId])).rows[0];
-  const costs = await costsFor(client);
+  const { costs, bagCost } = await costsFor(client);
   const entries = giftCardEntries(merged);
   const cards: (Row | undefined)[] = [];
   for (const entry of entries) cards.push((await client.query('select * from public.gift_cards where id = $1 for update', [entry.id])).rows[0]);
@@ -118,7 +122,7 @@ export async function confirmOrderAndRecordSale(client: PoolClient, input: { ord
 
   const hasMerchandise = merged.items.some((item) => !isGiftCard(item));
   if (hasMerchandise && !saleRow) {
-    const sale = orderToSale(merged, costs);
+    const sale = orderToSale(merged, costs, bagCost);
     const error = validateSale(sale);
     if (error) throw new Error(error);
     await requireStock(client, sale, null);
@@ -210,7 +214,8 @@ export async function saveSale(client: PoolClient, input: { sale: Sale }) {
   if (!previous.exists && sale.updatedAt) throw new Error('Esta venta se borró en otra ventana. Cerrá el formulario.');
   if (!previous.exists && sale.sourceOrderId) throw new Error('Registrá el pedido web desde la bandeja de pedidos confirmados.');
   const prevSale = previous.row ? saleFromRow(previous.row) : null;
-  const protectedSale = enforceSaleCosts(sale, prevSale, await costsFor(client));
+  const { costs, bagCost } = await costsFor(client);
+  const protectedSale = enforceSaleCosts(sale, prevSale, costs, bagCost);
   if (prevSale && (prevSale.sourceOrderId ?? undefined) !== (sale.sourceOrderId ?? undefined)) throw new Error('No se puede cambiar el pedido vinculado.');
   await requireStock(client, protectedSale, prevSale);
   const row = saleToRow(protectedSale);
@@ -313,8 +318,9 @@ export async function saveStockMoves(client: PoolClient, input: { moves: StockMo
     [[...codes]],
   );
   const found = new Set(known.rows.map((row) => String(row.code)));
-  const costs = await costsFor(client); // una botella o bolsa vale si su presentación está en Costos
-  const unknown = [...codes].filter((code) => !found.has(code) && !Object.hasOwn(costs, supplySize(code) ?? ''));
+  if ([...codes].some((code) => code !== BAG_CODE && code.startsWith('BOLSA-'))) throw new Error('Las bolsas ahora van aparte, en un solo stock para todos los tamaños. Actualizá el panel y cargalas en «Bolsas».');
+  const { costs } = await costsFor(client); // una botella vale si su presentación está en Costos
+  const unknown = [...codes].filter((code) => code !== BAG_CODE && !found.has(code) && !Object.hasOwn(costs, bottleSize(code) ?? ''));
   if (unknown.length) throw new Error(`No encontramos ${unknown.slice(0, 5).map(stockLabel).join(', ')} en el catálogo.`);
   let created = 0;
   for (const move of moves) {

@@ -177,7 +177,7 @@ export async function subscribeStock(callback: (stock: { moves: StockMove[]; sal
     async (sb) => {
       const moves = (await allRows<Row>((start) => sb.from('stock_moves').select('*').order('created_at').order('id').range(start, start + PAGE - 1))).map(stockMoveFromRow);
       const since = salesSince(moves, paraguayDate());
-      const sales = since ? await allRows<Row>((start) => sb.from('sales').select('id,date,status,items,created_at')
+      const sales = since ? await allRows<Row>((start) => sb.from('sales').select('id,date,status,items,bags,created_at')
         .gte('date', since).order('id').range(start, start + PAGE - 1)) : [];
       return { data: { moves, sales: sales.map(saleFromRow) }, error: null };
     },

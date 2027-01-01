@@ -25,28 +25,28 @@ export const expense = { id: 'GASTO-test', date: '2026-10-04', type: 'Operativo'
 test('size round-trip restores historical cost and price, while new sizes use parameters', () => {
   const original = { ...sale.items[0], size: '10 ML', unitPrice: 30000, unitCost: 7932 };
   const changed = sales.changeSaleSize(original, '30 ML', sales.INITIAL_COSTS, { '10 ML': 30000, '30 ML': 70000, '50 ML': 120000 }, original);
-  assert.equal(changed.unitCost, 17398);
+  assert.equal(changed.unitCost, 14898);
   const restored = sales.changeSaleSize(changed, '10 ML', sales.INITIAL_COSTS, { '10 ML': 30000, '30 ML': 70000, '50 ML': 120000 }, original);
   assert.equal(restored.unitCost, 7932); assert.equal(restored.unitPrice, 30000);
 });
 test('historical costs survive price, quantity, customer and parameter changes', () => {
   const previous = { ...sale, items: [{ ...sale.items[0], lineId: 'a', unitCost: 7932 }] };
   const revised = { ...previous, customer: 'Otro cliente', items: [{ ...previous.items[0], quantity: 3, unitPrice: 60000 }] };
-  const checked = sales.enforceSaleCosts(revised, previous, { ...sales.INITIAL_COSTS, '30 ML': 99999 });
+  const checked = sales.enforceSaleCosts(revised, previous, { ...sales.INITIAL_COSTS, '30 ML': 99999 }, 1300);
   assert.equal(checked.items[0].unitCost, 7932);
-  assert.throws(() => sales.enforceSaleCosts({ ...revised, items: [{ ...revised.items[0], unitCost: 99999 }] }, previous, sales.INITIAL_COSTS), /histórico/);
+  assert.throws(() => sales.enforceSaleCosts({ ...revised, items: [{ ...revised.items[0], unitCost: 99999 }] }, previous, sales.INITIAL_COSTS, 1300), /histórico/);
 });
 test('deleting a line preserves the remaining cost; new lines use current parameters', () => {
   const previous = { ...sale, items: [{ ...sale.items[0], unitCost: 1111 }, { ...sale.items[0], unitCost: 2222 }] };
   const remaining = { ...previous.items[1], lineId: 'legacy_1' };
-  const fresh = { ...sale.items[0], lineId: 'new_line', unitCost: 17398 };
-  const checked = sales.enforceSaleCosts({ ...sale, items: [remaining, fresh] }, previous, sales.INITIAL_COSTS);
-  assert.equal(checked.items[0].unitCost, 2222); assert.equal(checked.items[1].unitCost, 17398);
+  const fresh = { ...sale.items[0], lineId: 'new_line', unitCost: 14898 };
+  const checked = sales.enforceSaleCosts({ ...sale, items: [remaining, fresh] }, previous, sales.INITIAL_COSTS, 1300);
+  assert.equal(checked.items[0].unitCost, 2222); assert.equal(checked.items[1].unitCost, 14898);
 });
 test('rejects obsolete parameters on new sales and duplicate line identities', () => {
-  assert.throws(() => sales.enforceSaleCosts(sale, null, { ...sales.INITIAL_COSTS, '30 ML': 20000 }), /parametrizado cambió/);
+  assert.throws(() => sales.enforceSaleCosts(sale, null, { ...sales.INITIAL_COSTS, '30 ML': 20000 }, 1300), /parametrizado cambió/);
   const item = { ...sale.items[0], lineId: 'same' };
-  assert.throws(() => sales.enforceSaleCosts({ ...sale, items: [item, item] }, null, sales.INITIAL_COSTS), /repetidas/);
+  assert.throws(() => sales.enforceSaleCosts({ ...sale, items: [item, item] }, null, { ...sales.INITIAL_COSTS, '30 ML': 17398 }, 1300), /repetidas/);
 });
 
 test('sale totals include quantity, discount, delivery margin and fees exactly once', () => {
@@ -81,7 +81,7 @@ test('missing costs do not show a misleading net profit', () => {
 });
 test('order import keeps discounts, shipping, original prices and stable identity', () => {
   const order = { id: 'order1', orderId: 'AURA-1', name: 'Cliente', phone: '', total: 90000, shippingCost: 12000, paymentMethod: 'pagopar', paidAt: Date.parse('2026-10-04T01:00:00Z'), items: [{ code: 'A', name: 'Perfume', size: '30 ML', quantity: 2, price: 50000 }] };
-  const result = sales.orderToSale(order, sales.INITIAL_COSTS);
+  const result = sales.orderToSale(order, sales.INITIAL_COSTS, 1300);
   assert.equal(result.id, 'web_order1'); assert.equal(result.discount, 10000); assert.equal(result.collected, 102000); assert.equal(result.date, '2026-10-03'); assert.equal(result.paymentMethod, 'Tarjeta'); assert.equal(sales.validateSale(result), null);
 });
 test('CSV places shared delivery and totals on only one line of a multi-item sale and escapes formulas', () => {
@@ -104,7 +104,7 @@ test('a size created in Costos is sold in Caja: valid sale, sorted list and exac
   assert.equal(erp.validateRecipe(recipe), null);
   assert.deepEqual([...erp.recipeSizes(recipe)], ['TESTER', '10 ML', '30 ML', '50 ML', '100 ML']);
   const cost = erp.recipeCost(recipe, '100 ML');
-  assert.equal(cost.liquid, 18660); assert.equal(cost.packaging, 16500); assert.equal(cost.total, 35160);
+  assert.equal(cost.liquid, 18660); assert.equal(cost.packaging, 13000, 'la bolsa va aparte: la que quedó guardada por tamaño no suma'); assert.equal(cost.total, 31660);
   assert.equal(sales.validateSale({ ...sale, items: [{ ...sale.items[0], size: '100 ML', unitCost: cost.total }] }), null);
   assert.throws(() => erp.recipeCost(erp.INITIAL_RECIPE, '100 ML'), /No hay costos cargados para 100 ML/);
 });
@@ -135,23 +135,23 @@ test('a size without packaging is flagged as incomplete until its costs are load
   assert.equal(erp.packagingMissing(erp.INITIAL_RECIPE, '30 ML'), false);
 });
 test('changing to a created size takes its cost and suggested price; without a price it starts at zero', () => {
-  const costs = { ...sales.INITIAL_COSTS, '100 ML': 35160 };
+  const costs = { ...sales.INITIAL_COSTS, '100 ML': 31660 };
   const item = sale.items[0];
   const changed = sales.changeSaleSize(item, '100 ML', costs, { '30 ML': 70000, '100 ML': 200000 });
-  assert.equal(changed.unitCost, 35160); assert.equal(changed.unitPrice, 200000);
+  assert.equal(changed.unitCost, 31660); assert.equal(changed.unitPrice, 200000);
   assert.equal(sales.changeSaleSize(item, '100 ML', costs, { '30 ML': 70000 }).unitPrice, 0);
 });
 test('a size removed from Costos stays editable in old sales but cannot be used in new lines', () => {
-  const old = { ...sale, items: [{ ...sale.items[0], lineId: 'a', size: '100 ML', unitCost: 35160 }], collected: 102000 };
+  const old = { ...sale, items: [{ ...sale.items[0], lineId: 'a', size: '100 ML', unitCost: 31660 }], collected: 102000 };
   const edited = { ...old, customer: 'Otro', items: [{ ...old.items[0], quantity: 3 }] };
-  assert.equal(sales.enforceSaleCosts(edited, old, sales.INITIAL_COSTS).items[0].unitCost, 35160);
-  assert.throws(() => sales.enforceSaleCosts({ ...old, items: [{ ...old.items[0], lineId: 'fresh' }] }, null, sales.INITIAL_COSTS), /ya no está disponible/);
+  assert.equal(sales.enforceSaleCosts(edited, old, sales.INITIAL_COSTS, 1300).items[0].unitCost, 31660);
+  assert.throws(() => sales.enforceSaleCosts({ ...old, items: [{ ...old.items[0], lineId: 'fresh' }] }, null, sales.INITIAL_COSTS, 1300), /ya no está disponible/);
 });
 test('web orders use the configured cost of their size and still reject unknown sizes', () => {
   const order = { id: 'o2', orderId: 'AURA-2', name: 'Cliente', phone: '', total: 70000, shippingCost: 0, paymentMethod: 'transferencia', paidAt: Date.parse('2026-10-04T12:00:00Z'), items: [{ code: 'A', name: 'Perfume', size: '30ml', quantity: 1, price: 70000 }] };
-  assert.equal(sales.orderToSale(order, sales.INITIAL_COSTS).items[0].size, '30 ML');
-  assert.throws(() => sales.orderToSale({ ...order, items: [{ ...order.items[0], size: '100ml' }] }, sales.INITIAL_COSTS), /no reconocida/);
-  assert.equal(sales.orderToSale({ ...order, items: [{ ...order.items[0], size: '100ml' }] }, { ...sales.INITIAL_COSTS, '100 ML': 35160 }).items[0].unitCost, 35160);
+  assert.equal(sales.orderToSale(order, sales.INITIAL_COSTS, 1300).items[0].size, '30 ML');
+  assert.throws(() => sales.orderToSale({ ...order, items: [{ ...order.items[0], size: '100ml' }] }, sales.INITIAL_COSTS, 1300), /no reconocida/);
+  assert.equal(sales.orderToSale({ ...order, items: [{ ...order.items[0], size: '100ml' }] }, { ...sales.INITIAL_COSTS, '100 ML': 31660 }, 1300).items[0].unitCost, 31660);
 });
 
 // ---- Tester: presentación fija de Caja, sin cálculo por mililitro ----
@@ -268,4 +268,41 @@ test('la fecha del pago no puede ser futura', () => {
   const paid = sales.markPaid(pendiente, '2099-01-05', 'Efectivo');
   assert.equal(sales.validateSale(paid), 'La fecha del pago no puede ser futura.');
   assert.equal(sales.validateSale(sales.markPaid(pendiente, sales.paraguayDate(), 'Efectivo')), null, 'hoy vale');
+});
+
+// ---- Bolsa aparte: una por venta, no una por frasco ----
+const bagged = { ...sale, items: [{ ...sale.items[0], quantity: 5 }], bags: 2, bagCost: 1300 };
+test('the bag is charged per sale, not per bottle, and keeps the cost of its day', () => {
+  const without = sales.saleTotals({ ...bagged, bags: 0 }); const t = sales.saleTotals(bagged);
+  assert.equal(t.productCost, without.productCost + 2600); assert.equal(t.profit, without.profit - 2600); assert.equal(t.totalCost, without.totalCost + 2600);
+  assert.equal(t.total, without.total, 'no cambia lo que paga la clienta');
+  assert.equal(sales.saleTotals(sale).productCost, 2 * 17398, 'una venta de antes ya la tiene en el costo de cada frasco');
+  const day = erp.erpSummary([bagged], []);
+  assert.equal(day.productCost, t.productCost); assert.equal(day.cashFlow, erp.erpSummary([{ ...bagged, bags: 0 }], []).cashFlow, 'la compra de bolsas ya salió de la caja como gasto');
+});
+test('bags are whole numbers and always come with their cost', () => {
+  const issue = (fields) => sales.validateSale({ ...bagged, collected: 262000, ...fields });
+  assert.equal(sales.validateSale({ ...bagged, collected: sales.saleTotals(bagged).total }), null);
+  const total = sales.saleTotals(bagged).total;
+  for (const fields of [{ bags: 1.5 }, { bags: -1 }, { bags: 1001 }, { bags: '2' }, { bagCost: -1 }, { bagCost: 0.5 }, { bagCost: null }, { bags: null }]) assert.match(issue({ collected: total, ...fields }), /bolsas/);
+  for (const fields of [{ bags: 0 }, { bags: null, bagCost: null }, { bags: undefined, bagCost: undefined }]) assert.equal(issue({ collected: total, ...fields }), null);
+});
+test('the server sets the bag cost: today\'s for a new sale, the original for a saved one', () => {
+  const stored = { ...sales.INITIAL_COSTS, '30 ML': 17398 }; const fresh = { ...sale, bags: 2 };
+  const check = (next, previous, bagCost = 1300) => { const r = sales.enforceSaleCosts(next, previous, stored, bagCost); return [r.bags, r.bagCost]; };
+  assert.deepEqual(check({ ...fresh, bagCost: 1300 }, null), [2, 1300]);
+  assert.throws(() => check({ ...fresh, bagCost: 1 }, null), /parametrizado cambió/);
+  assert.deepEqual(check(sale, null), [1, 1300], 'un panel viejo no manda bolsas: cuenta una');
+  const saved = { ...fresh, bagCost: 1200 };
+  assert.deepEqual(check({ ...saved, bags: 3 }, saved), [3, 1200]); assert.throws(() => check({ ...saved, bagCost: 1300 }, saved), /histórico/);
+  assert.deepEqual(check({ ...sale }, saved), [2, 1200], 'un panel viejo no le borra las bolsas');
+  assert.deepEqual(check({ ...sale, bags: 4, bagCost: 1300 }, sale), [null, null], 'una venta de antes ya la tiene en cada frasco');
+});
+test('a web order leaves with one bag and the bag cost is part of Costos', () => {
+  const order = { id: 'o1', orderId: 'AURA-1', name: 'Ana', phone: '', paymentMethod: 'Transferencia', total: 70000, items: [{ code: 'A', name: 'A', size: '30ml', quantity: 1, price: 70000 }] };
+  const web = sales.orderToSale(order, sales.INITIAL_COSTS, 1300); assert.equal(web.bags, 1); assert.equal(web.bagCost, 1300);
+  for (const bagCost of [undefined, -1, 1.5, NaN]) assert.match(erp.validateRecipe({ ...erp.INITIAL_RECIPE, bagCost }), /bolsa/);
+  const { bagCost: _gone, ...old } = erp.INITIAL_RECIPE; assert.equal(erp.withFixedSizes(old).bagCost, 1300); assert.equal(erp.withFixedSizes({ ...old, bagCost: 900 }).bagCost, 900);
+  const csv = sales.salesCsv([{ ...bagged, items: [...bagged.items, { ...sale.items[0] }] }]).split('\r\n');
+  assert.match(csv[0], /"Bolsas";"Costo bolsas"$/); assert.match(csv[1], /"2";"2600"$/); assert.match(csv[2], /"";""$/);
 });

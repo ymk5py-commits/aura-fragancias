@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { Loader2, Plus, Trash2, X } from 'lucide-react';
 import type { Perfume } from '../types';
-import { FIXED_SIZES, MAX_SALE_SIZES, PAYMENT_METHODS, SALE_CHANNELS, SALE_SIZES, TESTER_SIZE, changeSaleSize, isSaleSize, paraguayDate, reopenSale, saleLineId, saleToSave, saleTotals, sortSizes, validateSale, type Sale, type SaleItem, type SaleSize } from '../lib/sales';
+import { FIXED_SIZES, MAX_BAGS, MAX_SALE_SIZES, PAYMENT_METHODS, SALE_CHANNELS, SALE_SIZES, TESTER_SIZE, changeSaleSize, isSaleSize, paraguayDate, reopenSale, saleLineId, saleToSave, saleTotals, sortSizes, validateSale, type Sale, type SaleItem, type SaleSize } from '../lib/sales';
 import { EXPENSE_TYPES, INITIAL_RECIPE, emptyPackaging, packagingMissing, recipeCost, recipeSizes, validateExpense, type CostRecipe, type Expense } from '../lib/erp';
 import { perfumeMoves, saleStock, shortReason, stockCode, stockRows, type SaleStockLine } from '../lib/stock';
 import type { StockData } from './useStock';
@@ -139,13 +139,14 @@ export function SaleForm({ initial, products, costs, prices, stock = null, stock
         <Field label="Comisiones / otros costos (Gs.)"><MoneyInput label="Otros costos" value={sale.otherCosts} onChange={(n) => patch({ otherCosts: n })} /></Field>
         <Field label="Delivery cobrado al cliente (Gs.)"><MoneyInput label="Delivery cobrado" value={sale.deliveryCharged} onChange={(n) => patch({ deliveryCharged: n })} /></Field>
         <Field label="Delivery pagado al repartidor (Gs.)"><MoneyInput label="Delivery real" value={sale.deliveryActual} onChange={(n) => patch({ deliveryActual: n })} /></Field>
+        {sale.bags != null && <Field label="Bolsas que lleva" hint={`${money(sale.bagCost ?? 0)} cada una. Poné 0 si no lleva.`}><input className={`${inputClass} tabular-nums`} type="number" inputMode="numeric" required min={0} max={MAX_BAGS} step={1} value={Number.isFinite(sale.bags) ? sale.bags : ''} onChange={(e) => patch({ bags: e.target.value === '' ? NaN : Number(e.target.value) })} /></Field>}
         {sale.status === 'pendiente' && <Field label="Seña / cobrado hasta ahora (Gs.)"><MoneyInput label="Cobrado" value={sale.collected} onChange={(n) => patch({ collected: n })} /></Field>}
         <div className="col-span-2"><Field label="Notas"><textarea className={inputClass} maxLength={2000} rows={2} value={sale.notes} onChange={(e) => patch({ notes: e.target.value })} /></Field></div>
       </section>
       <section className="rounded-xl bg-aura-ink text-white p-5 grid grid-cols-2 gap-4">
         <div><p className="text-xs text-white/50">Total a cobrar</p><p className="text-2xl font-luxury mt-1">{money(totals.total)}</p></div>
         <div><p className="text-xs text-white/50">Margen de la venta</p><p className="text-2xl font-luxury text-aura-gold mt-1">{money(totals.profit)}</p></div>
-        <p className="col-span-2 text-[11px] text-white/50">Productos − descuento − costo + delivery cobrado − delivery real − comisiones. Los gastos operativos se descuentan en el resumen.</p>
+        <p className="col-span-2 text-[11px] text-white/50">Productos − descuento − costo de perfumes y bolsas + delivery cobrado − delivery real − comisiones. Los gastos operativos se descuentan en el resumen.</p>
       </section>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       <div className="sticky bottom-0 z-10 -mx-5 -mb-5 sm:-mx-7 sm:-mb-7 flex items-center justify-end gap-3 border-t border-zinc-200 bg-zinc-50/95 px-5 sm:px-7 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur [&>button]:flex-1 sm:[&>button]:flex-none"><p className={`mr-auto hidden text-xs text-zinc-500 tabular-nums ${onDelete && initial.updatedAt ? 'sm:block' : 'min-[400px]:block'}`}>Total <strong className="block text-sm text-zinc-900">{money(totals.total)}</strong></p>{onDelete && initial.updatedAt && <button type="button" disabled={busy} onClick={remove} className={dangerClass}><Trash2 size={15} />Borrar</button>}<button type="button" disabled={busy} onClick={onClose} className={secondaryClass}>Cancelar</button><button disabled={busy} className={primaryClass}>{busy && <Loader2 size={15} className="animate-spin" />} {busy ? 'Guardando…' : 'Guardar venta'}</button></div>
@@ -228,6 +229,10 @@ export function CostForm({ initial = INITIAL_RECIPE, onSave }: { initial?: CostR
       <label className="block sm:w-40"><span className="block text-xs font-medium text-zinc-600 mb-1.5">Mililitros (ML)</span><input className={inputClass} type="number" inputMode="numeric" min={1} max={9999} step={1} placeholder="100" value={newMl} onChange={(e) => { setNewMl(e.target.value); setSizeError(''); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addSize(); } }} /></label>
       <button type="button" className={secondaryClass} disabled={!newMl} onClick={addSize}><Plus size={15} /> Crear presentación</button>
     </div>
+    <div className="bg-white border border-zinc-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-end gap-3">
+      <div className="flex-1"><h4 className="text-sm font-semibold">Bolsa</h4><p className="text-[11px] text-zinc-500 mt-1">Va aparte del frasco: es la misma para todos los tamaños y se suma por cada bolsa que lleva la venta. Para calcularla, dividí lo que pagaste (con el delivery) por la cantidad.</p></div>
+      <label className="block sm:w-40"><span className="block text-xs font-medium text-zinc-600 mb-1.5">Costo por bolsa (Gs.)</span><MoneyInput label="Costo por bolsa" value={recipe.bagCost} onChange={(n) => patch({ bagCost: n as number })} /></label>
+    </div>
     {sizeError && <p role="alert" className="rounded-lg bg-red-50 text-red-700 text-sm p-3">{sizeError}</p>}
     <div className="grid sm:grid-cols-3 gap-4">{sizes.map((size) => {
       const cost = recipeCost(recipe, size);
@@ -238,7 +243,7 @@ export function CostForm({ initial = INITIAL_RECIPE, onSave }: { initial?: CostR
         <div className="flex justify-between items-center gap-2"><h4 className="text-xl font-luxury">{size}</h4><span className="flex items-center gap-2"><span className="text-sm font-bold text-aura-gold-deep">{money(cost.total)}</span>{removable && <button type="button" aria-label={`Quitar ${size}`} onClick={() => removeSize(size)} className="p-1 text-zinc-400 hover:text-red-600"><Trash2 size={16} /></button>}</span></div>
         {tester ? <p className="text-[11px] text-zinc-500">Costo fijo por unidad: cargalo en los campos de abajo (por defecto, 2.500 en Varios).</p> : <p className="text-[11px] text-zinc-500">Esencia {cost.essence.toLocaleString('es-PY')} gr · fijador {cost.fixative.toLocaleString('es-PY')} gr · alcohol {cost.alcohol.toLocaleString('es-PY')} ml</p>}
         {!tester && packagingMissing(recipe, size) && <p role="note" className="rounded-lg bg-amber-50 p-2.5 text-[11px] text-amber-800">Falta cargar el packaging: por ahora el costo incluye solo el líquido.</p>}
-        {([['bottle', 'Frasco'], ['box', 'Caja'], ['bag', 'Bolsa'], ['label', 'Etiqueta'], ['largeLabel', 'Etiqueta grande'], ['other', 'Varios']] as const).map(([key, label]) => <Field key={key} label={`${label} (Gs.)`}><MoneyInput label={`${label} ${size}`} value={recipe.packaging[size][key]} onChange={(n) => patch({ packaging: { ...recipe.packaging, [size]: { ...recipe.packaging[size], [key]: n } } })} /></Field>)}
+        {([['bottle', 'Frasco'], ['box', 'Caja'], ['label', 'Etiqueta'], ['largeLabel', 'Etiqueta grande'], ['other', 'Varios']] as const).map(([key, label]) => <Field key={key} label={`${label} (Gs.)`}><MoneyInput label={`${label} ${size}`} value={recipe.packaging[size][key]} onChange={(n) => patch({ packaging: { ...recipe.packaging, [size]: { ...recipe.packaging[size], [key]: n } } })} /></Field>)}
         {custom && <Field label="Precio de venta sugerido (Gs.)" hint="Es el precio que propone Caja al elegir esta presentación; lo podés cambiar en cada venta."><MoneyInput label={`Precio sugerido ${size}`} value={recipe.prices?.[size] ?? 0} onChange={(n) => patch({ prices: { ...recipe.prices, [size]: n as number } })} /></Field>}
         <div className="border-t border-zinc-200 pt-3 flex justify-between text-xs text-zinc-500"><span>Líquido: {money(cost.liquid)}</span><span>Packaging: {money(cost.packaging)}</span></div>
       </section>;

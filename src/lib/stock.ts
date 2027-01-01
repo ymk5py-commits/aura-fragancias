@@ -38,31 +38,35 @@ export interface StockRow {
   countedAt: string | null;
   value: number | null;
 }
-export type StockSale = Pick<Sale, 'id' | 'date' | 'status' | 'items'> & { createdAt?: unknown };
+export type StockSale = Pick<Sale, 'id' | 'date' | 'status' | 'items' | 'bags'> & { createdAt?: unknown };
 
 export const stockCode = (code: string) => code.trim().toUpperCase();
 
 /**
- * Botellas y bolsas: llevan los mismos movimientos que los perfumes, con un código por presentación (BOTELLA-10, BOLSA-10)
- * y la cantidad en unidades. Cada frasco vendido lleva una de cada una, igual que en Costos.
+ * Botellas y bolsas: llevan los mismos movimientos que los perfumes, con la cantidad en unidades.
+ * Las botellas tienen un código por presentación (BOTELLA-10) y cada frasco vendido lleva una. La bolsa va aparte: es una
+ * sola para todos los tamaños, y cada venta dice cuántas lleva.
  */
-const SUPPLIES = { BOTELLA: { name: 'Botella de', cost: 'bottle' }, BOLSA: { name: 'Bolsa para', cost: 'bag' } } as const;
-export type SupplyKind = keyof typeof SUPPLIES;
-const SUPPLY_KINDS = Object.keys(SUPPLIES) as SupplyKind[];
-/** También se usa dentro de una consulta (`code ~ $1`). */
-export const SUPPLY_CODE = /^(BOTELLA|BOLSA)-([1-9][0-9]{0,3})$/;
+export type SupplyKind = 'BOTELLA' | 'BOLSA';
+export const BAG_CODE = 'BOLSA';
+/**
+ * También se usa dentro de una consulta (`code ~ $1`). Incluye los BOLSA-10 que se cargaron el 31 dic 2026, antes de
+ * separar las bolsas: no se muestran ni cuentan, pero tampoco son un perfume.
+ */
+export const SUPPLY_CODE = /^(?:BOLSA|(?:BOTELLA|BOLSA)-[1-9][0-9]{0,3})$/;
 export const isSupply = (code: string) => SUPPLY_CODE.test(stockCode(code));
-const supplyCode = (kind: SupplyKind, size: SaleSize) => `${kind}-${sizeMl(size)}`;
-/** Presentación de una botella o bolsa; null si el código es de un perfume. */
-export function supplySize(code: string): SaleSize | null {
-  const match = SUPPLY_CODE.exec(stockCode(code));
-  return match && `${match[2]} ML`;
+const bottleCode = (size: SaleSize) => `BOTELLA-${sizeMl(size)}`;
+/** Presentación de una botella; null si el código es de otra cosa. */
+export function bottleSize(code: string): SaleSize | null {
+  const clean = stockCode(code);
+  return isSupply(clean) && clean.startsWith('BOTELLA-') ? `${clean.slice(8)} ML` : null;
 }
 
 /** Cómo se nombra un código en pantalla: «Botella de 10 ml», o el código del perfume. */
 export function stockLabel(code: string) {
-  const match = SUPPLY_CODE.exec(stockCode(code));
-  return match ? `${SUPPLIES[match[1] as SupplyKind].name} ${match[2]} ml` : code;
+  if (!isSupply(code)) return code;
+  const [kind, size] = stockCode(code).split('-');
+  return size ? `${kind === 'BOTELLA' ? 'Botella de' : 'Bolsa para'} ${size} ml` : 'Bolsas';
 }
 
 /** La cantidad con su unidad: «48 unidades» o «310,7 ml». */
@@ -147,7 +151,7 @@ function soldAfter(sale: StockSale, base: Base) {
   return sale.date > base.day || (sale.date === base.day && time(sale.createdAt) >= base.at);
 }
 
-type SaleUse = (sale: Pick<StockSale, 'status' | 'items'>) => Map<string, number>;
+type SaleUse = (sale: Pick<StockSale, 'status' | 'items' | 'bags'>) => Map<string, number>;
 interface Level { left: number; sold: number; countedAt: string | null }
 
 /** Lo que queda de cada código cargado: su base, más lo que entró, menos lo que salió y lo que llevaron las ventas. */
@@ -174,7 +178,6 @@ function levels(moves: StockMove[], sales: StockSale[], use: SaleUse): Map<strin
   }));
 }
 
-const supplyMoves = (moves: StockMove[]) => moves.filter((move) => isSupply(move.code));
 /** Los movimientos de perfumes: lo único que define si se puede vender. */
 export const perfumeMoves = (moves: StockMove[]) => moves.filter((move) => !isSupply(move.code));
 
@@ -197,7 +200,9 @@ export function levelOf(code: string, moves: StockMove[], sales: StockSale[]): n
 }
 
 export interface SupplyRow {
-  code: string; kind: SupplyKind; size: SaleSize;
+  code: string; kind: SupplyKind;
+  /** Null en la bolsa: es la misma para todos los tamaños. */
+  size: SaleSize | null;
   /** Null: nunca se contó ni se cargó una entrada. */
   units: number | null;
   /** Vendidas desde el último conteo. */
@@ -207,16 +212,15 @@ export interface SupplyRow {
   value: number | null;
 }
 
-/** Botellas y bolsas de cada presentación de Costos, y de las que se quitaron si tienen algo cargado. */
-export function supplyRows({ packaging, moves, sales }: { packaging: CostRecipe['packaging']; moves: StockMove[]; sales: StockSale[] }): SupplyRow[] {
-  const loaded = levels(supplyMoves(moves), sales, saleSupplies);
-  const sizes = sortSizes([...Object.keys(packaging), ...[...loaded.keys()].map((code) => supplySize(code)!)]).filter((size) => sizeMl(size) > 0);
-  return sizes.flatMap((size) => SUPPLY_KINDS.map((kind) => {
-    const code = supplyCode(kind, size);
+/** Una botella por presentación de Costos (y las que se quitaron, si tienen algo cargado) y, al final, la bolsa. */
+export function supplyRows({ packaging, bagCost, moves, sales }: Pick<CostRecipe, 'packaging' | 'bagCost'> & { moves: StockMove[]; sales: StockSale[] }): SupplyRow[] {
+  const loaded = levels(moves.filter((move) => isSupply(move.code)), sales, saleSupplies);
+  const row = (kind: SupplyKind, code: string, size: SaleSize | null, cost = 0): SupplyRow => {
     const level = loaded.get(code);
-    const cost = packaging[size]?.[SUPPLIES[kind].cost];
     return { code, kind, size, units: level?.left ?? null, sold: level?.sold ?? 0, countedAt: level?.countedAt ?? null, value: level && cost ? Math.max(0, level.left) * cost : null };
-  }));
+  };
+  const sizes = sortSizes([...Object.keys(packaging), ...[...loaded.keys()].flatMap((code) => bottleSize(code) ?? [])]).filter((size) => sizeMl(size) > 0);
+  return [...sizes.map((size) => row('BOTELLA', bottleCode(size), size, packaging[size]?.bottle)), row('BOLSA', BAG_CODE, null, bagCost)];
 }
 
 /** Con menos unidades que estas se avisa en rojo (pedido de Croman, 31 dic 2026). */
@@ -304,17 +308,16 @@ function saleMl(sale: Pick<StockSale, 'status' | 'items'> | null) {
   return need;
 }
 
-/** Botellas y bolsas que lleva una venta: una de cada una por frasco. Los testers no llevan; una venta anulada, tampoco. */
-function saleSupplies(sale: Pick<StockSale, 'status' | 'items'>) {
+/** Lo que lleva una venta: una botella por frasco (los testers, no) y las bolsas que se indicaron. Una venta anulada no lleva nada. */
+function saleSupplies(sale: Pick<StockSale, 'status' | 'items' | 'bags'>) {
   const need = new Map<string, number>();
   if (sale.status === 'anulada') return need;
   for (const item of sale.items) {
     if (!sizeMl(item.size)) continue;
-    for (const kind of SUPPLY_KINDS) {
-      const code = supplyCode(kind, item.size);
-      need.set(code, (need.get(code) ?? 0) + item.quantity);
-    }
+    const code = bottleCode(item.size);
+    need.set(code, (need.get(code) ?? 0) + item.quantity);
   }
+  if (sale.bags) need.set(BAG_CODE, sale.bags);
   return need;
 }
 

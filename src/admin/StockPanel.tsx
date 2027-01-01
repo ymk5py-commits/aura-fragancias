@@ -51,12 +51,12 @@ function Level({ row, readOnly, low }: { row: StockRow; readOnly: boolean; low?:
 /** Marca de un código para reponer, con el motivo en palabras: el color solo no alcanza. */
 const LowTag = ({ low }: { low?: LowStock }) => low ? <span className="mt-0.5 block text-[11px] font-semibold text-red-700">Reponer: <span className="font-normal">{lowReason(low).replace(/^\p{Lu}/u, (letter) => letter.toLocaleLowerCase())}</span></span> : null;
 
-export default function StockPanel({ products, costPerMl, packaging, prices, readOnly = false, initialFilter = 'todos', showSupplies = false, subscribe, onSave, onEditMove, onDeleteMove }: {
+export default function StockPanel({ products, costPerMl, packaging, bagCost, prices, readOnly = false, initialFilter = 'todos', showSupplies = false, subscribe, onSave, onEditMove, onDeleteMove }: {
   products: Pick<Perfume, 'code' | 'name' | 'visible'>[];
   /** Costo del líquido por ml, de la receta de Costos. */
   costPerMl: number;
-  /** Botella, bolsa y demás costos de cada presentación, de la receta de Costos. */
-  packaging: CostRecipe['packaging'];
+  /** Botella y demás costos de cada presentación, y el de una bolsa, de la receta de Costos. */
+  packaging: CostRecipe['packaging']; bagCost: number;
   /** Precio de venta de cada presentación de Caja. */
   prices: Record<SaleSize, number>;
   /** Cuenta de Caja: ve los ml, sin valorizado ni carga. */
@@ -83,7 +83,7 @@ export default function StockPanel({ products, costPerMl, packaging, prices, rea
   // La lista queda debajo de los totales: al pedir solo lo que hay que reponer, se muestra directo.
   const listRef = useRef<HTMLDivElement>(null); const loaded = data !== null;
   useEffect(() => { if (loaded && filter === 'reponer') listRef.current?.scrollIntoView({ block: 'start' }); }, [loaded, filter]);
-  const supplies = useMemo(() => data ? supplyRows({ packaging, ...data }) : [], [packaging, data]);
+  const supplies = useMemo(() => data ? supplyRows({ packaging, bagCost, ...data }) : [], [packaging, bagCost, data]);
   const suppliesRef = useRef<HTMLDivElement>(null);
   const goToSupplies = () => suppliesRef.current?.scrollIntoView({ block: 'start' });
   useEffect(() => { if (loaded && showSupplies) goToSupplies(); }, [loaded, showSupplies]);
@@ -137,7 +137,7 @@ export default function StockPanel({ products, costPerMl, packaging, prices, rea
     try { await onDeleteMove(target); setMessage(`Movimiento de ${stockLabel(target.code)} borrado.`); } finally { setSaved((n) => n + 1); }
   };
   const saveSupplyCount = async (moves: StockMove[]) => {
-    try { await onSave(moves); setMessage(`Conteo de botellas y bolsas guardado: ${moves.length}.`); } finally { setSaved((n) => n + 1); }
+    try { await onSave(moves); setMessage(`Conteo guardado: ${moves.map((move) => `${stockLabel(move.code).toLocaleLowerCase('es')}, ${formatAmount(move.code, move.ml)}`).join('; ')}.`); } finally { setSaved((n) => n + 1); }
   };
   /** El formulario de un código y lo que ya se cargó de él. */
   const openMove = (draft: MoveDraft) => <><StockMoveForm draft={draft} busy={moveBusy} error={moveError} onChange={editMove} onSubmit={saveMove} onClose={() => setMove(null)} /><StockHistory code={draft.code} data={data!} onEdit={editMoveSaved} onDelete={deleteMoveSaved} /></>;
@@ -163,7 +163,7 @@ export default function StockPanel({ products, costPerMl, packaging, prices, rea
     {!counting && <LowSupplyAlert low={lowSupplies(supplies)} action="Ver botellas y bolsas" onAction={goToSupplies} />}
     {!counting && <div className={`grid grid-cols-2 gap-3 ${readOnly ? 'md:grid-cols-3' : 'lg:grid-cols-4'}`}>{cards.map((card) => <section key={card.label} className={`rounded-xl border p-5 ${card.accent ? 'bg-aura-ink text-white border-aura-ink' : 'bg-white border-zinc-200'}`}><p className={`text-[11px] font-semibold ${card.accent ? 'text-white/70' : 'text-zinc-500'}`}>{card.label}</p><p className={`text-xl sm:text-2xl font-luxury font-semibold mt-3 tabular-nums ${card.accent ? 'text-aura-gold' : 'text-zinc-900'}`}>{card.value}</p><p className={`text-[11px] mt-2 ${card.accent ? 'text-white/70' : 'text-zinc-500'}`}>{card.hint}</p></section>)}</div>}
     {/* Se oculta sin desarmarse: contar perfumes no borra un conteo de botellas a medio hacer. */}
-    <div ref={suppliesRef} hidden={counting} className="scroll-mt-40"><SupplyStock rows={supplies} readOnly={readOnly} busy={moveBusy} openCode={move?.code} onToggle={toggleMove} onSaveCount={saveSupplyCount}>{move && openMove(move)}</SupplyStock></div>
+    <div ref={suppliesRef} hidden={counting} className="scroll-mt-40 space-y-5">{(['BOTELLA', 'BOLSA'] as const).map((kind) => <SupplyStock key={kind} kind={kind} rows={supplies.filter((row) => row.kind === kind)} readOnly={readOnly} busy={moveBusy} openCode={move?.code} onToggle={toggleMove} onSaveCount={saveSupplyCount}>{move && openMove(move)}</SupplyStock>)}</div>
     {!counting && values.length > 0 && totals.withStock > 0 && <section aria-labelledby="valor-de-venta" className="rounded-xl border border-zinc-200 bg-white p-5">
       <h4 id="valor-de-venta" className="text-sm font-semibold">Valor de venta</h4>
       <p className="mt-1 max-w-2xl text-xs leading-relaxed text-zinc-500">Lo que se cobraría si todo el stock se envasa en una sola presentación, al precio actual y con frascos enteros de cada código. Son alternativas: no se suman.</p>

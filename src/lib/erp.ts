@@ -17,8 +17,9 @@ export interface Expense {
   updatedAt?: unknown;
 }
 
-export interface PackagingCosts { bottle: number; box: number; bag: number; label: number; largeLabel: number; other: number }
-export const PACKAGING_KEYS = ['bottle', 'box', 'bag', 'label', 'largeLabel', 'other'] as const;
+export interface PackagingCosts { bottle: number; box: number; label: number; largeLabel: number; other: number }
+/** Lo que lleva cada frasco. La bolsa no: va aparte (`bagCost`); una guardada acá de antes se ignora. */
+export const PACKAGING_KEYS = ['bottle', 'box', 'label', 'largeLabel', 'other'] as const;
 export interface CostRecipe {
   essencePercent: number;
   fixativePercent: number;
@@ -27,22 +28,26 @@ export interface CostRecipe {
   alcoholRate: number;
   /** Una entrada por presentación: las de la tienda (10, 30 y 50 ML) y las que se crean en Costos. */
   packaging: Record<SaleSize, PackagingCosts>;
+  /** Costo de una bolsa, la misma para todos los tamaños. Se cobra por bolsa en cada venta, no por frasco. */
+  bagCost: number;
   /** Precio de venta sugerido para Caja de las presentaciones creadas en Costos (las de la tienda usan el precio de Configuración). */
   prices?: Record<SaleSize, number>;
 }
 export const INITIAL_RECIPE: CostRecipe = {
   essencePercent: 30, fixativePercent: 5, essenceRate: 550, fixativeRate: 120, alcoholRate: 24,
   packaging: {
-    [TESTER_SIZE]: { bottle: 0, box: 0, bag: 0, label: 0, largeLabel: 0, other: 2500 },
-    '10 ML': { bottle: 5500, box: 0, bag: 1200, label: 0, largeLabel: 0, other: 200 },
-    '30 ML': { bottle: 6400, box: 1900, bag: 2500, label: 400, largeLabel: 0, other: 600 },
-    '50 ML': { bottle: 8500, box: 1900, bag: 3000, label: 400, largeLabel: 857, other: 0 },
+    [TESTER_SIZE]: { bottle: 0, box: 0, label: 0, largeLabel: 0, other: 2500 },
+    '10 ML': { bottle: 5500, box: 0, label: 0, largeLabel: 0, other: 200 },
+    '30 ML': { bottle: 6400, box: 1900, label: 400, largeLabel: 0, other: 600 },
+    '50 ML': { bottle: 8500, box: 1900, label: 400, largeLabel: 857, other: 0 },
   },
+  bagCost: 1300, // 200 bolsas: Gs. 240.000 más Gs. 20.000 de delivery (30 dic 2026)
   prices: { [TESTER_SIZE]: 6000 },
 };
 
-/** Las recetas guardadas antes del tester no lo traen: se completa con su costo y precio iniciales. */
-export function withFixedSizes(recipe: CostRecipe): CostRecipe {
+/** Las recetas guardadas antes del tester o de separar la bolsa no los traen: se completan con sus valores iniciales. */
+export function withFixedSizes(saved: Omit<CostRecipe, 'bagCost'> & { bagCost?: number }): CostRecipe {
+  const recipe = saved.bagCost === undefined ? { ...saved, bagCost: INITIAL_RECIPE.bagCost } : saved as CostRecipe;
   if (recipe.packaging?.[TESTER_SIZE]) return recipe;
   return {
     ...recipe,
@@ -51,11 +56,11 @@ export function withFixedSizes(recipe: CostRecipe): CostRecipe {
   };
 }
 
-export const emptyPackaging = (): PackagingCosts => ({ bottle: 0, box: 0, bag: 0, label: 0, largeLabel: 0, other: 0 });
+export const emptyPackaging = (): PackagingCosts => ({ bottle: 0, box: 0, label: 0, largeLabel: 0, other: 0 });
 export const recipeSizes = (recipe: Pick<CostRecipe, 'packaging'>): SaleSize[] => sortSizes(Object.keys(recipe.packaging));
 /** Presentación sin packaging cargado: su costo solo incluye el líquido, hasta que se completen frasco, caja, etc. */
 export const packagingMissing = (recipe: Pick<CostRecipe, 'packaging'>, size: SaleSize) =>
-  !recipe.packaging[size] || Object.values(recipe.packaging[size]).every((n) => !n);
+  !recipe.packaging[size] || PACKAGING_KEYS.every((key) => !recipe.packaging[size][key]);
 
 export function recipeCost(recipe: CostRecipe, size: SaleSize) {
   if (!recipe.packaging[size]) throw new Error(`No hay costos cargados para ${size}.`);
@@ -64,7 +69,7 @@ export function recipeCost(recipe: CostRecipe, size: SaleSize) {
   const fixative = ml * recipe.fixativePercent / 100;
   const alcohol = ml - essence - fixative;
   const liquid = essence * recipe.essenceRate + fixative * recipe.fixativeRate + alcohol * recipe.alcoholRate;
-  const packaging = Object.values(recipe.packaging[size]).reduce((sum, n) => sum + n, 0);
+  const packaging = PACKAGING_KEYS.reduce((sum, key) => sum + recipe.packaging[size][key], 0);
   return { essence, fixative, alcohol, liquid: Math.round(liquid), packaging, total: Math.round(liquid + packaging) };
 }
 
@@ -78,6 +83,7 @@ export function validateRecipe(recipe: CostRecipe) {
   if (!packs.every((pack) => pack && typeof pack === 'object' && PACKAGING_KEYS.every((key) => key in pack))) return 'Revisá los costos y porcentajes.';
   const values = [recipe.essencePercent, recipe.fixativePercent, recipe.essenceRate, recipe.fixativeRate, recipe.alcoholRate, ...packs.flatMap((pack) => PACKAGING_KEYS.map((key) => pack[key]))];
   if (!values.every((n) => Number.isFinite(n) && n >= 0 && n <= 1e9)) return 'Revisá los costos y porcentajes.';
+  if (!Number.isSafeInteger(recipe.bagCost) || recipe.bagCost < 0 || recipe.bagCost > 1e9) return 'Revisá el costo por bolsa. Si no ves ese campo, actualizá el panel.';
   if (recipe.essencePercent + recipe.fixativePercent > 100) return 'Los porcentajes de esencia y fijador no pueden superar el 100%.';
   if (recipe.prices !== undefined) {
     const entries = recipe.prices && typeof recipe.prices === 'object' ? Object.entries(recipe.prices) : null;

@@ -19,7 +19,10 @@ export type SaleChannel = 'Mostrador' | 'WhatsApp' | 'Instagram' | 'Web' | 'Mayo
 export const SALE_CHANNELS: SaleChannel[] = ['Mostrador', 'WhatsApp', 'Instagram', 'Web', 'Mayorista', 'Otro'];
 export const PAYMENT_METHODS = ['Efectivo', 'Transferencia', 'QR', 'Tarjeta', 'Otro'];
 // Valores actuales leídos en COSTOS de AURA CAJA (no los costos históricos).
-export const INITIAL_COSTS: Record<SaleSize, number> = { [TESTER_SIZE]: 2500, '10 ML': 8766, '30 ML': 17398, '50 ML': 23987 };
+export const INITIAL_COSTS: Record<SaleSize, number> = { [TESTER_SIZE]: 2500, '10 ML': 7566, '30 ML': 14898, '50 ML': 20987 };
+/** La bolsa va aparte del frasco: una venta lleva una, salvo que se indique otra cantidad. */
+export const DEFAULT_BAGS = 1;
+export const MAX_BAGS = 1000;
 
 export interface SaleItem {
   lineId?: string;
@@ -40,8 +43,21 @@ export function changeSaleSize(item: SaleItem, size: SaleSize, costs: Record<Sal
   return { ...item, size, unitPrice: prices[size] ?? 0, unitCost: costs[size] ?? null };
 }
 
+/**
+ * Bolsas de una venta y su costo unitario: el de hoy si es nueva, el del día en que se cargó si ya existía.
+ * Una venta de antes de separar las bolsas las tiene dentro del costo de cada frasco, así que sigue sin dato.
+ */
+function enforceBags(sale: Sale, previous: Sale | null, bagCost: number): Pick<Sale, 'bags' | 'bagCost'> {
+  if (previous && previous.bags == null) return { bags: null, bagCost: null };
+  const expected = previous ? previous.bagCost : bagCost;
+  if (sale.bagCost != null && sale.bagCost !== expected) throw new Error(previous
+    ? 'El costo histórico de las bolsas está protegido. Volvé a abrir la venta; para cambiar costos futuros usá Costos.'
+    : 'El costo parametrizado cambió. Volvé a abrir la venta para revisar el costo y el margen actualizados.');
+  return { bags: sale.bags ?? previous?.bags ?? DEFAULT_BAGS, bagCost: expected };
+}
+
 /** Comprueba el costo en el guardado, además del bloqueo visible del formulario. */
-export function enforceSaleCosts(sale: Sale, previous: Sale | null, costs: Record<SaleSize, number>): Sale {
+export function enforceSaleCosts(sale: Sale, previous: Sale | null, costs: Record<SaleSize, number>, bagCost: number): Sale {
   const originals = new Map(previous?.items.map((item, i) => [saleLineId(item, i), item]) || []);
   const used = new Set<string>();
   const items = sale.items.map((item, i) => {
@@ -56,7 +72,7 @@ export function enforceSaleCosts(sale: Sale, previous: Sale | null, costs: Recor
       : 'El costo parametrizado cambió. Volvé a abrir la venta para revisar el costo y el margen actualizados.');
     return { ...item, lineId, unitCost: expected };
   });
-  return { ...sale, items };
+  return { ...sale, items, ...enforceBags(sale, previous, bagCost) };
 }
 
 export interface Sale {
@@ -72,6 +88,10 @@ export interface Sale {
   deliveryCharged: number;
   deliveryActual: number;
   otherCosts: number;
+  /** Bolsas que lleva. Sin dato en las ventas de antes de separarlas: ahí la bolsa está en el costo de cada frasco. */
+  bags?: number | null;
+  /** Costo de cada bolsa el día de la venta. Va siempre junto con `bags`. */
+  bagCost?: number | null;
   collected: number;
   /** Día en que se pagó una venta que había quedado pendiente. Lo que entró ese día cuenta en ese mes. */
   paidAt?: string | null;
@@ -92,15 +112,16 @@ export function paraguayDate(timestamp = Date.now()): string {
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
-export function saleTotals(sale: Pick<Sale, 'items' | 'discount' | 'deliveryCharged' | 'deliveryActual' | 'otherCosts' | 'collected'>) {
+export function saleTotals(sale: Pick<Sale, 'items' | 'discount' | 'deliveryCharged' | 'deliveryActual' | 'otherCosts' | 'collected' | 'bags' | 'bagCost'>) {
   const subtotal = sale.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
   const revenue = subtotal - sale.discount;
-  const productCost = sale.items.reduce((sum, item) => sum + item.quantity * (item.unitCost ?? 0), 0);
+  const bagsCost = (sale.bags ?? 0) * (sale.bagCost ?? 0);
+  const productCost = sale.items.reduce((sum, item) => sum + item.quantity * (item.unitCost ?? 0), 0) + bagsCost;
   const costsComplete = sale.items.every((item) => item.unitCost != null);
   const deliveryDifference = sale.deliveryCharged - sale.deliveryActual;
   const total = revenue + sale.deliveryCharged;
   return {
-    subtotal, revenue, total, productCost, costsComplete, deliveryDifference,
+    subtotal, revenue, total, productCost, bagsCost, costsComplete, deliveryDifference,
     units: sale.items.reduce((sum, item) => sum + item.quantity, 0),
     totalCost: productCost + sale.deliveryActual + sale.otherCosts,
     profit: costsComplete ? revenue - productCost + deliveryDifference - sale.otherCosts : null,
@@ -158,6 +179,8 @@ export function validateSale(sale: Sale): string | null {
     if (!money(item.unitPrice) || (item.unitCost !== null && !money(item.unitCost))) return 'Los precios y costos deben ser guaraníes enteros, sin valores negativos.';
   }
   if (![sale.discount, sale.deliveryCharged, sale.deliveryActual, sale.otherCosts, sale.collected].every(money)) return 'Revisá los importes: usá guaraníes enteros, sin valores negativos.';
+  const withBags = sale.bags != null;
+  if (withBags !== (sale.bagCost != null) || (withBags && (!Number.isSafeInteger(sale.bags) || sale.bags! < 0 || sale.bags! > MAX_BAGS || !money(sale.bagCost!)))) return `Revisá las bolsas de la venta: un entero entre 0 y ${MAX_BAGS.toLocaleString('es-PY')}.`;
   const totals = saleTotals(sale);
   if (!Number.isSafeInteger(totals.total) || !Number.isSafeInteger(totals.totalCost)) return 'Los importes superan el máximo permitido.';
   if (sale.discount > totals.subtotal) return 'El descuento no puede superar el importe de las fragancias.';
@@ -176,7 +199,7 @@ export function validateSale(sale: Sale): string | null {
   return null;
 }
 
-export function orderToSale(order: Order, costs: Record<SaleSize, number>): Sale {
+export function orderToSale(order: Order, costs: Record<SaleSize, number>, bagCost: number): Sale {
   if (!order.id) throw new Error('El pedido no tiene identificador.');
   const timestamp = order.paidAt || (order.createdAt as { seconds?: number })?.seconds * 1000 || Date.now();
   const items = order.items.filter(item => item.code !== 'GIFT-CARD').map((item) => {
@@ -193,7 +216,7 @@ export function orderToSale(order: Order, costs: Record<SaleSize, number>): Sale
     date: paraguayDate(timestamp), customer: order.name, phone: order.phone, channel: 'Web',
     paymentMethod: /tarjeta|pagopar/i.test(order.paymentMethod) ? 'Tarjeta' : 'Transferencia',
     status: 'pagada', items, discount,
-    deliveryCharged: order.shippingCost || 0, deliveryActual: 0, otherCosts: 0,
+    deliveryCharged: order.shippingCost || 0, deliveryActual: 0, otherCosts: 0, bags: DEFAULT_BAGS, bagCost,
     collected: subtotal - discount + (order.shippingCost || 0),
     notes: 'Pedido web confirmado. Revisar el costo real del delivery y las comisiones de cobro.',
   };
@@ -211,6 +234,7 @@ export function salesCsv(sales: Sale[]): string {
     'Venta', 'Fecha', 'COD', 'Fragancia', 'Cliente', 'ML', 'Cantidad', 'PV', 'Total productos',
     'Descuento venta', 'Delivery cobrado', 'Delivery real', 'Dif delivery', 'Costo UN', 'Total costo producto',
     'Otros costos venta', 'Total venta', 'Cobrado', 'Saldo', 'Ganancia venta', 'Estado', 'Canal', 'Pago', 'Pedido web', 'Notas',
+    'Bolsas', 'Costo bolsas',
   ]];
   for (const sale of sales) {
     const t = saleTotals(sale);
@@ -221,6 +245,7 @@ export function salesCsv(sales: Sale[]): string {
       item.unitCost ?? '', item.unitCost == null ? '' : item.unitCost * item.quantity,
       index ? '' : sale.otherCosts, index ? '' : t.total, index ? '' : sale.collected, index ? '' : t.balance,
       index ? '' : (t.profit ?? ''), sale.status, sale.channel, sale.paymentMethod, sale.sourceOrderCode || '', sale.notes,
+      index ? '' : (sale.bags ?? ''), index || sale.bags == null ? '' : t.bagsCost,
     ]));
   }
   return '\uFEFF' + rows.map((row) => row.map(csvCell).join(';')).join('\r\n');

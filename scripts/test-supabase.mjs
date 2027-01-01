@@ -67,9 +67,10 @@ const pedido = {
 };
 const hex32 = (n) => String(n).padStart(32, '0').replace(/[^0-9]/g, '0');
 const incidente = { source: 'pago-tarjeta', message: 'No pudimos generar el link de pago.', detail: 'HTTP 502', order_id: 'AURA-TEST01', payment_method: 'tarjeta', total: 250000, customer_name: 'Cliente Prueba', customer_phone: '0981123456', user_agent: 'Mozilla/5.0', page: '/', created_at: Date.now(), seen: false };
-const venta = { id: 's1', date: '2026-10-04', customer: 'Prueba', phone: '', channel: 'WhatsApp', paymentMethod: 'Transferencia', status: 'pagada', items: [{ code: 'A01', name: 'Perfume', size: '30 ML', quantity: 1, unitPrice: 70000, unitCost: 17398 }], discount: 0, deliveryCharged: 0, deliveryActual: 0, otherCosts: 0, collected: 70000, notes: '' };
+const venta = { id: 's1', date: '2026-10-04', customer: 'Prueba', phone: '', channel: 'WhatsApp', paymentMethod: 'Transferencia', status: 'pagada', items: [{ code: 'A01', name: 'Perfume', size: '30 ML', quantity: 1, unitPrice: 70000, unitCost: 14898 }], discount: 0, deliveryCharged: 0, deliveryActual: 0, otherCosts: 0, bags: 1, bagCost: 1300, collected: 70000, notes: '' };
 const gasto = { id: 'e1', date: '2026-10-04', type: 'Operativo', category: 'Internet', description: 'Plan del negocio', payee: '', amount: 214914, paymentMethod: 'Transferencia', status: 'pagado', notes: '' };
 
+let migrated;
 before(async () => {
   await db.query('drop schema if exists public cascade; create schema public;');
   await db.query(readFileSync('supabase/tests/stub-supabase.sql', 'utf8'));
@@ -88,6 +89,15 @@ before(async () => {
   await anon((c) => insert(c, 'orders', { id: hex32(900), ...pedido, receipt_url: 'https://db.ejemplo.test/x.jpg' }));
   await anon((c) => c.query("insert into storage.objects (bucket_id, name) values ('comprobantes', 'AURA-TEST01-1234567890-foto.jpg')"));
   await db.query(readFileSync('supabase/migrations/011_cerrar_comprobantes.sql', 'utf8'));
+  // Bolsas aparte: con los costos de producción del 31 dic 2026 (la bolsa dentro de cada presentación) y una venta de antes.
+  const pack = (bottle, box, label, largeLabel, other, bag) => ({ bottle, box, label, largeLabel, other, bag });
+  const recipe = { essencePercent: 30, fixativePercent: 5, essenceRate: 550, fixativeRate: 120, alcoholRate: 24, prices: { '100 ML': 120000, TESTER: 6000 },
+    packaging: { TESTER: pack(0, 0, 0, 0, 2500, 0), '10 ML': pack(5200, 0, 0, 0, 200, 1200), '30 ML': pack(6300, 1900, 400, 0, 600, 1200), '50 ML': pack(8500, 1900, 400, 857, 0, 1200), '100 ML': pack(9000, 1900, 400, 857, 0, 1200) } };
+  await db.query("insert into public.sales_config (id, costs, recipe) values ('costs', $1, $2)", [{ '10 ML': 8466, '30 ML': 15998, '50 ML': 22187, '100 ML': 32017, TESTER: 2500 }, recipe]);
+  await db.query(`insert into public.sales (id, date, customer, phone, channel, payment_method, status, items, collected) values ('vieja', '2026-12-01', '', '', 'WhatsApp', 'Efectivo', 'pagada', '[{"code":"A01","unitCost":15998}]', 70000)`);
+  await db.query(readFileSync('supabase/migrations/012_bolsas_aparte.sql', 'utf8'));
+  migrated = { config: await one("select costs, recipe from public.sales_config where id = 'costs'"), sale: await one("select * from public.sales where id = 'vieja'") };
+  await db.query("delete from public.sales_config; delete from public.sales where id = 'vieja'");
   await db.query("insert into public.products (id, code, name, visible) values ('A01','A01','Visible',true), ('H01','H01','Oculto',false)");
   await db.query("insert into public.settings (id, data) values ('site', '{\"price30\":70000}')");
 });
@@ -253,7 +263,7 @@ test('caja: guarda y lee una venta; otro admin también registra y actualiza', a
   assert.equal((await one("select customer from public.sales where id = 'second-admin-sale'")).customer, 'Actualizado por otro administrador');
   await run('saveExpense', { expense: { ...gasto, id: 'second-admin-expense' } });
   await run('saveCostRecipe', { recipe: erpModel.INITIAL_RECIPE });
-  assert.equal((await one("select costs->>'10 ML' as c from public.sales_config where id = 'costs'")).c, '8766');
+  assert.equal((await one("select costs->>'10 ML' as c from public.sales_config where id = 'costs'")).c, '7566');
 });
 test('caja: valida importes y textos y no guarda ventas inválidas', async () => {
   await assert.rejects(run('saveSale', { sale: { ...venta, id: 'bad-1', collected: -1 } }));
@@ -309,18 +319,18 @@ test('caja: rechaza cambios del costo histórico y parámetros obsoletos', async
 });
 
 test('caja: una presentación nueva (100 ML) guarda su costo, se vende con él y al quitarla las ventas viejas siguen editables', async () => {
-  const recipe = { ...erpModel.INITIAL_RECIPE, packaging: { ...erpModel.INITIAL_RECIPE.packaging, '100 ML': { bottle: 9000, box: 2500, bag: 3500, label: 500, largeLabel: 900, other: 100 } }, prices: { '100 ML': 200000 } };
+  const recipe = { ...erpModel.INITIAL_RECIPE, packaging: { ...erpModel.INITIAL_RECIPE.packaging, '100 ML': { bottle: 9000, box: 2500, label: 500, largeLabel: 900, other: 100 } }, prices: { '100 ML': 200000 } };
   await run('saveCostRecipe', { recipe });
   const costs = (await one("select costs from public.sales_config where id = 'costs'")).costs;
-  assert.equal(costs['100 ML'], 35160); assert.equal(costs['30 ML'], 17398);
-  const grande = { ...venta, id: 'big-100', items: [{ ...venta.items[0], size: '100 ML', unitCost: 35160, unitPrice: 200000 }], collected: 200000 };
+  assert.equal(costs['100 ML'], 31660); assert.equal(costs['30 ML'], 14898);
+  const grande = { ...venta, id: 'big-100', items: [{ ...venta.items[0], size: '100 ML', unitCost: 31660, unitPrice: 200000 }], collected: 200000 };
   await run('saveSale', { sale: grande });
   await assert.rejects(run('saveSale', { sale: { ...grande, id: 'big-wrong-cost', items: [{ ...grande.items[0], unitCost: 17398 }] } }), /parametrizado/);
   // Se quita la presentación: lo vendido conserva su costo y se puede seguir corrigiendo; una venta nueva con ella se rechaza.
   await run('saveCostRecipe', { recipe: erpModel.INITIAL_RECIPE });
   assert.equal((await one("select costs ? '100 ML' as tiene from public.sales_config where id = 'costs'")).tiene, false);
   await run('saveSale', { sale: { ...(await saleAsClient('big-100')), customer: 'Corregida sin la presentación' } });
-  assert.equal((await one("select items->0->>'unitCost' as c from public.sales where id = 'big-100'")).c, '35160');
+  assert.equal((await one("select items->0->>'unitCost' as c from public.sales where id = 'big-100'")).c, '31660');
   await assert.rejects(run('saveSale', { sale: { ...grande, id: 'big-new' } }), /ya no está disponible/);
   assert.equal(await count('sales', "id in ('big-wrong-cost','big-new')"), 0);
 });
@@ -330,7 +340,34 @@ test('caja: la receta no puede quitar las presentaciones de la tienda ni traer n
   await assert.rejects(run('saveCostRecipe', { recipe: { ...base, packaging: sin30 } }), /no se pueden quitar/);
   await assert.rejects(run('saveCostRecipe', { recipe: { ...base, packaging: { ...base.packaging, grande: base.packaging['50 ML'] } } }), /nombre inválido/);
   await assert.rejects(run('saveCostRecipe', { recipe: { ...base, prices: { '30 ML': -1 } } }), /precios/);
-  assert.equal((await one("select costs->>'30 ML' as c from public.sales_config where id = 'costs'")).c, '17398');
+  assert.equal((await one("select costs->>'30 ML' as c from public.sales_config where id = 'costs'")).c, '14898');
+});
+
+test('bolsas aparte: la migración saca la bolsa de cada presentación, la deja una vez y no toca las ventas viejas', () => {
+  const { costs, recipe } = migrated.config;
+  assert.deepEqual(costs, { '10 ML': 7266, '30 ML': 14798, '50 ML': 20987, '100 ML': 30817, TESTER: 2500 });
+  assert.equal(recipe.bagCost, 1300); assert.equal(erpModel.validateRecipe(recipe), null);
+  for (const size of Object.keys(costs)) { assert.equal(erpModel.recipeCost(recipe, size).total, costs[size], size); assert.equal(recipe.packaging[size].bag, 0, 'el panel anterior suma lo mismo'); }
+  assert.deepEqual(recipe.prices, { '100 ML': 120000, TESTER: 6000 }); assert.equal(recipe.packaging['30 ML'].bottle, 6300);
+  assert.equal(migrated.sale.bags, null); assert.equal(migrated.sale.bag_cost, null); assert.equal(migrated.sale.items[0].unitCost, 15998);
+});
+test('bolsas: la venta guarda cuántas lleva y su costo del día; cambiar Costos no la toca', async () => {
+  await run('saveSale', { sale: { ...venta, id: 'bolsa-1', bags: 2 } });
+  const guardada = async (id) => { const r = await one('select bags, bag_cost from public.sales where id = $1', [id]); return [r.bags, r.bag_cost === null ? null : Number(r.bag_cost)]; };
+  assert.deepEqual(await guardada('bolsa-1'), [2, 1300]);
+  await run('saveCostRecipe', { recipe: { ...erpModel.INITIAL_RECIPE, bagCost: 1500 } });
+  await assert.rejects(run('saveSale', { sale: { ...venta, id: 'bolsa-2' } }), /parametrizado cambió/);
+  await run('saveSale', { sale: { ...venta, id: 'bolsa-3', bags: undefined, bagCost: undefined } });
+  assert.deepEqual(await guardada('bolsa-3'), [1, 1500], 'un panel viejo no manda bolsas: cuenta una, al costo de hoy');
+  await run('saveSale', { sale: { ...(await saleAsClient('bolsa-1')), bags: 3 } });
+  assert.deepEqual(await guardada('bolsa-1'), [3, 1300]);
+  await db.query("update public.sales set bags = null, bag_cost = null where id = 'bolsa-3'");
+  await run('saveSale', { sale: { ...(await saleAsClient('bolsa-3')), customer: 'De antes', bags: 1, bagCost: 1500 } });
+  assert.deepEqual(await guardada('bolsa-3'), [null, null], 'a una venta de antes no se le cobra la bolsa dos veces');
+  await assert.rejects(db.query("update public.sales set bags = 1 where id = 'bolsa-3'"), /sales_bags_with_cost_check/);
+  await assert.rejects(run('saveSale', { sale: { ...venta, id: 'bolsa-4', bags: 1.5, bagCost: 1500 } }), /Revisá las bolsas/);
+  await run('saveCostRecipe', { recipe: erpModel.INITIAL_RECIPE });
+  await db.query("delete from public.sales where id like 'bolsa-%'");
 });
 
 // ================================================================= cuentas del panel
@@ -420,8 +457,9 @@ const unidades = async (code) => {
   return stock.levelOf(code, moves, (await db.query('select to_jsonb(s) as j from public.sales s')).rows.map((r) => saleFromRow(r.j)));
 };
 test('envases: se cargan solo los de las presentaciones de Costos y en unidades enteras', async () => {
-  assert.equal((await run('saveStockMoves', { moves: [envase('BOTELLA-30', 'conteo', 10), envase(' bolsa-30 ', 'conteo', 6, 'STOCK-bolsa')] })).created, 2);
-  assert.equal((await one("select code from public.stock_moves where id = 'STOCK-bolsa'")).code, 'BOLSA-30');
+  assert.equal((await run('saveStockMoves', { moves: [envase('BOTELLA-30', 'conteo', 10), envase(' bolsa ', 'conteo', 6, 'STOCK-bolsa')] })).created, 2);
+  assert.equal((await one("select code from public.stock_moves where id = 'STOCK-bolsa'")).code, 'BOLSA');
+  await assert.rejects(run('saveStockMoves', { moves: [envase('BOLSA-30', 'conteo', 6)] }), /van aparte/);
   await assert.rejects(run('saveStockMoves', { moves: [envase('BOTELLA-77', 'conteo', 10)] }), /No encontramos Botella de 77 ml/);
   await assert.rejects(run('saveStockMoves', { moves: [envase('BOTELLA-0', 'conteo', 10)] }), /No encontramos BOTELLA-0/);
   await assert.rejects(run('saveStockMoves', { moves: [envase('BOTELLA-30', 'entrada', 1.5, 'STOCK-medio')] }), /unidades enteras/);
@@ -429,13 +467,13 @@ test('envases: se cargan solo los de las presentaciones de Costos y en unidades 
 test('envases: vender descuenta, editar y anular devuelven, y quedarse sin bolsas no frena la venta', async () => {
   const { paraguayDate } = loadTs('src/lib/sales.ts');
   await run('saveStockMoves', { moves: [envase('A01', 'entrada', 5000, 'STOCK-a01-envases')] });
-  const fila = { ...venta, id: 'env-venta', date: paraguayDate(), items: [{ ...venta.items[0], quantity: 7 }], collected: 490000 };
+  const fila = { ...venta, id: 'env-venta', date: paraguayDate(), items: [{ ...venta.items[0], quantity: 7 }], bags: 8, collected: 490000 };
   await run('saveSale', { sale: fila });
-  assert.equal(await unidades('BOTELLA-30'), 3); assert.equal(await unidades('BOLSA-30'), -1);
-  await run('saveSale', { sale: { ...(await saleAsClient('env-venta')), items: [{ ...venta.items[0], quantity: 2, lineId: 'legacy_0' }], collected: 140000 } });
-  assert.equal(await unidades('BOTELLA-30'), 8);
+  assert.equal(await unidades('BOTELLA-30'), 3); assert.equal(await unidades('BOLSA'), -2);
+  await run('saveSale', { sale: { ...(await saleAsClient('env-venta')), items: [{ ...venta.items[0], quantity: 2, lineId: 'legacy_0' }], bags: 1, collected: 140000 } });
+  assert.equal(await unidades('BOTELLA-30'), 8); assert.equal(await unidades('BOLSA'), 5);
   await run('saveSale', { sale: { ...(await saleAsClient('env-venta')), status: 'anulada' } });
-  assert.equal(await unidades('BOTELLA-30'), 10); assert.equal(await unidades('BOLSA-30'), 6);
+  assert.equal(await unidades('BOTELLA-30'), 10); assert.equal(await unidades('BOLSA'), 6);
 });
 test('envases: se corrigen y se borran como cualquier movimiento, y queda la copia', async () => {
   const was = { kind: 'conteo', ml: 10, notes: '' }; const id = 'STOCK-BOTELLA-30-conteo-10';

@@ -5,7 +5,7 @@ import { Download, Loader2, PackageOpen, Pencil, Plus, Search, Trash2, Wallet, B
 import { useProducts } from '../context/ProductsContext';
 import { useSettings } from '../context/SettingsContext';
 import type { Perfume } from '../types';
-import { INITIAL_COSTS, markPaid, paraguayDate, saleTotals, salesCsv, type Sale, type SaleSize } from '../lib/sales';
+import { DEFAULT_BAGS, INITIAL_COSTS, markPaid, paraguayDate, saleTotals, salesCsv, type Sale, type SaleSize } from '../lib/sales';
 import { EXPENSE_TYPES, INITIAL_RECIPE, cashBalance, erpSummary, expensesCsv, packagingMissing, recipeSizes, type CashOpening, type CostRecipe, type Expense } from '../lib/erp';
 import { saveSale, saveExpense, saveCostRecipe, saveCashOpening, subscribeCashFlow, subscribeCashOpening, subscribePendingSales, subscribeSalePayments, subscribeSales, subscribeExpenses, subscribeSaleConfiguration, importLedger, loadImportSnapshot, saveStockMoves, subscribeStock, deleteSale, deleteExpense, editStockMove, deleteStockMove } from '../lib/salesService';
 import { liquidCostPerMl, lowStock, lowSupplies, stockRows, supplyRows, type StockMove, type StockMoveView } from '../lib/stock';
@@ -92,7 +92,7 @@ export function ErpPanel(props: ErpPanelProps) {
   const [stockFilter, setStockFilter] = useState<'reponer' | 'envases' | undefined>();
   const summaryStock = useStock(view === 'summary' ? props.onSubscribeStock : undefined);
   const low = useMemo(() => summaryStock.data ? lowStock({ rows: stockRows({ products, ...summaryStock.data, costPerMl: 0 }), products, sales: summaryStock.data.sales, today: paraguayDate() }) : [], [products, summaryStock.data]);
-  const lowSupply = useMemo(() => summaryStock.data ? lowSupplies(supplyRows({ packaging: recipe.packaging, ...summaryStock.data })) : [], [recipe, summaryStock.data]);
+  const lowSupply = useMemo(() => summaryStock.data ? lowSupplies(supplyRows({ packaging: recipe.packaging, bagCost: recipe.bagCost, ...summaryStock.data })) : [], [recipe, summaryStock.data]);
   const text = query.toLocaleLowerCase().trim();
   const filteredSales = sales.filter((s) => status === 'todos' || s.status === status).filter((s) => !text || [s.customer, s.phone, s.id, s.sourceOrderCode, ...s.items.flatMap((i) => [i.code, i.name])].some((v) => v?.toLocaleLowerCase().includes(text)));
   const filteredExpenses = expenses.filter((e) => type === 'todos' || e.type === type).filter((e) => !text || [e.category, e.description, e.payee].some((v) => v.toLocaleLowerCase().includes(text)));
@@ -100,7 +100,7 @@ export function ErpPanel(props: ErpPanelProps) {
   useEffect(() => setPage(1), [month, query, status, type, view]);
   useEffect(() => { if (page > pages) setPage(pages); }, [page, pages]);
   const selectedMonth = new Date(`${month}-15T12:00:00Z`).toLocaleDateString('es-PY', { month: 'long', year: 'numeric', timeZone: 'America/Asuncion' });
-  const newSale = () => setSaleForm({ id: `VENTA-${crypto.randomUUID()}`, date: paraguayDate(), customer: '', phone: '', channel: 'WhatsApp', paymentMethod: 'Transferencia', status: 'pagada', discount: 0, deliveryCharged: 0, deliveryActual: 0, otherCosts: 0, collected: 0, notes: '', items: [{ code: '', name: '', size: '30 ML', quantity: 1, unitPrice: prices['30 ML'], unitCost: costs['30 ML'] }] });
+  const newSale = () => setSaleForm({ id: `VENTA-${crypto.randomUUID()}`, date: paraguayDate(), customer: '', phone: '', channel: 'WhatsApp', paymentMethod: 'Transferencia', status: 'pagada', discount: 0, deliveryCharged: 0, deliveryActual: 0, otherCosts: 0, bags: DEFAULT_BAGS, bagCost: recipe.bagCost, collected: 0, notes: '', items: [{ code: '', name: '', size: '30 ML', quantity: 1, unitPrice: prices['30 ML'], unitCost: costs['30 ML'] }] });
   const newExpense = () => setExpenseForm({ id: `GASTO-${crypto.randomUUID()}`, date: paraguayDate(), type: 'Operativo', category: '', description: '', payee: '', amount: 0, paymentMethod: 'Transferencia', status: 'pagado', notes: '' });
   const saveWithNotice = async (kind: 'sale' | 'expense', data: Sale | Expense) => {
     if (kind === 'sale') await props.onSaveSale(data as Sale); else await props.onSaveExpense(data as Expense);
@@ -212,7 +212,7 @@ export function ErpPanel(props: ErpPanelProps) {
       {rows > 25 && <div className="flex justify-between items-center text-xs text-zinc-500"><span>Página {page} de {pages} · Exportar incluye todos los resultados</span><div className="flex gap-2"><button className={secondaryClass} disabled={page === 1} onClick={() => setPage(page - 1)}>Anterior</button><button className={secondaryClass} disabled={page >= pages} onClick={() => setPage(page + 1)}>Siguiente</button></div></div>}
     </>}
     {/* El stock no depende del mes: no se desarma mientras carga otro período ni si falla otra parte de la caja. */}
-    {props.configurationReady && view === 'stock' && props.onSubscribeStock && props.onSaveStock && props.onEditStock && props.onDeleteStock && <StockPanel initialFilter={stockFilter === 'reponer' ? 'reponer' : undefined} showSupplies={stockFilter === 'envases'} products={products} costPerMl={liquidCostPerMl(recipe)} packaging={recipe.packaging} prices={salePrices} readOnly={props.cajaOnly} subscribe={props.onSubscribeStock} onSave={props.onSaveStock} onEditMove={props.onEditStock} onDeleteMove={props.onDeleteStock} />}
+    {props.configurationReady && view === 'stock' && props.onSubscribeStock && props.onSaveStock && props.onEditStock && props.onDeleteStock && <StockPanel initialFilter={stockFilter === 'reponer' ? 'reponer' : undefined} showSupplies={stockFilter === 'envases'} products={products} costPerMl={liquidCostPerMl(recipe)} packaging={recipe.packaging} bagCost={recipe.bagCost} prices={salePrices} readOnly={props.cajaOnly} subscribe={props.onSubscribeStock} onSave={props.onSaveStock} onEditMove={props.onEditStock} onDeleteMove={props.onDeleteStock} />}
     {!loading && !error && view === 'costs' && !props.cajaOnly && <CostForm initial={recipe} onSave={props.onSaveRecipe} />}
     {!loading && !error && view === 'import' && props.onImport && !props.cajaOnly && <AdminImport products={products.map(p => ({ id: p.code, name: p.name }))} sizes={sizes} month={month} onImport={props.onImport} onLoadSnapshot={loadImportSnapshot} />}
     {saleForm && <SaleForm initial={saleForm} products={products} costs={costs} prices={prices} stock={saleFormStock.data} stockError={!!saleFormStock.error} pendingSizes={pendingSizes} onClose={() => setSaleForm(null)} onSave={(sale) => saveWithNotice('sale', sale)} onDelete={props.onDeleteSale && removeSale} />}
